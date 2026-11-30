@@ -1,0 +1,209 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>ตัวอย่างแบบฟอร์มใบเตือน (A4)</title>
+  <link rel="stylesheet" href="letter.css" />
+</head>
+<body class="wl-letter-shell">
+  <header class="wl-letter-toolbar no-print" role="toolbar" aria-label="ตัวเลือกตัวอย่างเอกสาร">
+    <div class="wl-letter-toolbar-group" id="sampleButtons">
+      <button type="button" class="wl-letter-btn" data-sample="improve">ใบปรับปรุง (20)</button>
+      <button type="button" class="wl-letter-btn" data-sample="warn1">ใบเตือนครั้งที่ 1 (40)</button>
+      <button type="button" class="wl-letter-btn" data-sample="warn2">ใบเตือนครั้งที่ 2 (60)</button>
+      <button type="button" class="wl-letter-btn" data-sample="suspend">แจ้งพักงาน (80)</button>
+      <button type="button" class="wl-letter-btn" data-sample="end_pc">แจ้งสิ้นสุดการทำงาน PC (80)</button>
+    </div>
+    <div class="wl-letter-toolbar-group">
+      <span class="wl-letter-status" id="pdfStatus"></span>
+      <button type="button" class="wl-letter-btn" id="btnPrint">พิมพ์</button>
+      <button type="button" class="wl-letter-btn wl-letter-btn--primary" id="btnPdf">ดาวน์โหลด PDF</button>
+    </div>
+  </header>
+
+  <main class="wl-letter-stage" id="letterRoot"></main>
+
+  <!-- Vendored locally in web/vendor/ (downloaded by maintainer before build/deploy) -->
+  <script src="../vendor/html2canvas.min.js"></script>
+  <script src="../vendor/jspdf.umd.min.js"></script>
+  <script src="letter.js"></script>
+  <script>
+    (function () {
+      'use strict';
+
+      // Fake fixture data shaped like the 5 sample PDFs (no real employee names).
+      var SAMPLES = {
+        improve: {
+          code: 'IMPROVE',
+          memoNo: 'MEMO/BO-TO/26/11/050',
+          dateTh: '30 พฤศจิกายน 2569',
+          title: 'นางสาว',
+          fullName: 'เอ ใจดี',
+          enclosure: 'ระเบียบปฏิบัติของพนักงาน',
+          items: [
+            { n: 1, dateTh: '01/05/2569', points: 5, reason: 'พนักงานใช้โทรศัพท์มือถือในเวลางาน' },
+            { n: 2, dateTh: '07/08/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 3, dateTh: '31/10/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 4, dateTh: '13/11/2569', points: 5, reason: 'พนักงานพฤติกรรมไม่เหมาะสม\n( ออกจากพื้นที่ขายมากกว่า 15 นาที )' },
+          ],
+          total: 20,
+          extra: {},
+          position: 'พนักงานประจำสาขา',
+          branchLine: 'ฟาร์แมกซ์ สาขา เดอะ คริสตัล ปาร์ค',
+        },
+        warn1: {
+          code: 'WARN1',
+          memoNo: 'MEMO/BO-TO/26/11/056',
+          dateTh: '30 พฤศจิกายน 2569',
+          title: 'นางสาว',
+          fullName: 'บี มานะ',
+          enclosure: 'ระเบียบปฏิบัติของพนักงาน',
+          items: [
+            { n: 1, dateTh: '15/01/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 2, dateTh: '25/02/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 3, dateTh: '06/04/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 4, dateTh: '02/09/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 5, dateTh: '07/09/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 6, dateTh: '10/09/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 7, dateTh: '05/10/2569', points: 5, reason: 'พนักงานพฤติกรรมไม่เหมาะสม (ไม่ปฏิบัติงานตามที่ได้รับมอบหมาย)' },
+            { n: 8, dateTh: '05/11/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 8 นาที' },
+            { n: 9, dateTh: '06/11/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 67 นาที' },
+          ],
+          total: 45,
+          extra: {},
+          position: 'พนักงานประจำสาขา',
+          branchLine: 'ฟาร์แมกซ์ สาขา อ่อนนุช',
+        },
+        warn2: {
+          code: 'WARN2',
+          memoNo: 'MEMO/BO-TO/26/10/045',
+          dateTh: '20 ตุลาคม 2569',
+          title: 'นาย',
+          fullName: 'ซี รักษ์ดี',
+          enclosure: 'ระเบียบปฏิบัติของพนักงานหน้าร้าน',
+          items: [
+            { n: 1, dateTh: '09/01/2569', points: 5, reason: 'พนักงานเปลี่ยนกะฉุกเฉินไม่แจ้งล่วงหน้า 3 วัน' },
+            { n: 2, dateTh: '24/05/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 3, dateTh: '22/06/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 4, dateTh: '23/06/2569', points: 5, reason: 'พนักงานใช้โทรศัพท์มือถือในเวลางาน' },
+            { n: 5, dateTh: '29/06/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 6, dateTh: '13/07/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 7, dateTh: '03/08/2569', points: 5, reason: 'พนักงานใช้โทรศัพท์มือถือในเวลางาน' },
+            { n: 8, dateTh: '04/08/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 9, dateTh: '04/08/2569', points: 5, reason: 'พนักงานลาป่วยติดวันหยุดไม่เกิน 3 วัน\n(ไม่มีใบรับรองแพทย์)' },
+            { n: 10, dateTh: '21/08/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 11, dateTh: '13/09/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้า 2 ชั่วโมง' },
+            { n: 12, dateTh: '18/10/2569', points: 5, reason: 'พนักงานเปลี่ยนกะฉุกเฉินไม่แจ้งล่วงหน้าก่อน 3 วัน' },
+          ],
+          total: 60,
+          extra: { incentiveFrom: '29 ตุลาคม 2569' },
+          position: 'พนักงานประจำสาขา',
+          branchLine: 'ไอแคร์ สาขา วิคตอเรีย การ์เด้นส์',
+        },
+        suspend: {
+          code: 'SUSPEND',
+          memoNo: 'MEMO/BO-TO/26/11/025',
+          dateTh: '02 พฤศจิกายน 2569',
+          title: 'นางสาว',
+          fullName: 'ดี สุขสันต์',
+          enclosure: 'ระเบียบปฏิบัติของพนักงานหน้าร้าน',
+          items: [
+            { n: 1, dateTh: '29/01/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 2, dateTh: '03/03/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 35 นาที' },
+            { n: 3, dateTh: '02/04/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 4, dateTh: '10/04/2569', points: 5, reason: 'พนักงานลาป่วยติดวันหยุดไม่เกิน 3 วัน\n(ไม่มีใบรับรองแพทย์)' },
+            { n: 5, dateTh: '21/04/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 6, dateTh: '21/04/2569', points: 5, reason: 'พนักงานลาป่วยติดวันหยุดไม่เกิน 3 วัน\n(ไม่มีใบรับรองแพทย์)' },
+            { n: 7, dateTh: '30/04/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 8, dateTh: '30/04/2569', points: 5, reason: 'พนักงานลาป่วยติดวันหยุดไม่เกิน 3 วัน\n(ไม่มีใบรับรองแพทย์)' },
+            { n: 9, dateTh: '03/05/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 32 นาที' },
+            { n: 10, dateTh: '22/05/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 11, dateTh: '02/06/2569', points: 5, reason: 'พนักงานลาป่วยไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 12, dateTh: '02/06/2569', points: 5, reason: 'พนักงานลาป่วยติดวันหยุดไม่เกิน 3 วัน\n(ไม่มีใบรับรองแพทย์)' },
+            { n: 13, dateTh: '03/06/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 44 นาที' },
+            { n: 14, dateTh: '04/07/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 1 นาที' },
+            { n: 15, dateTh: '18/07/2569', points: 5, reason: 'พนักงานเปลี่ยนกะการทำงานฉุกเฉินไม่แจ้งล่วงหน้า 3 วัน' },
+            { n: 16, dateTh: '03/10/2569', points: 10, reason: 'พนักงานขาดงานโดยไม่มีเหตุผลอันสมควร' },
+            { n: 17, dateTh: '13/09/2569', points: 5, reason: 'พนักงานใช้โทรศัพท์มือถือในเวลางาน' },
+          ],
+          total: 90,
+          extra: { incentiveFrom: 'ตุลาคม 2569' },
+          position: 'พนักงานประจำสาขา',
+          branchLine: 'ไอแคร์ สาขา ทรีโอ สาย3',
+        },
+        end_pc: {
+          code: 'END_PC',
+          memoNo: 'MEMO/BO-TO/26/10/025',
+          dateTh: '02 ตุลาคม 2569',
+          title: 'นางสาว',
+          fullName: 'อี สดใส',
+          enclosure: 'ระเบียบปฏิบัติของพนักงานหน้าร้าน',
+          items: [
+            { n: 1, dateTh: '10/01/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 2, dateTh: '11/01/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 2 นาที' },
+            { n: 3, dateTh: '14/02/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 4, dateTh: '18/03/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 1 นาที' },
+            { n: 5, dateTh: '28/03/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 1 นาที' },
+            { n: 6, dateTh: '02/04/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 7, dateTh: '16/05/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 8, dateTh: '27/06/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 1 นาที' },
+            { n: 9, dateTh: '12/07/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 55 นาที' },
+            { n: 10, dateTh: '22/07/2569', points: 5, reason: 'พนักงานลาป่วยฉุกเฉินไม่แจ้งล่วงหน้าก่อน 2 ชั่วโมง' },
+            { n: 11, dateTh: '24/07/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 12, dateTh: '31/08/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+            { n: 13, dateTh: '07/09/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 2 นาที' },
+            { n: 14, dateTh: '12/09/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 58 นาที' },
+            { n: 15, dateTh: '19/09/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 6 นาที' },
+            { n: 16, dateTh: '20/09/2569', points: 10, reason: 'พนักงานขาดงานโดยไม่มีเหตุผลอันสมควร' },
+            { n: 17, dateTh: '19/09/2569', points: 5, reason: 'พนักงานเข้างานสายเวลา 3 นาที' },
+          ],
+          total: 90,
+          extra: {},
+          position: 'พีซีประจำสาขา',
+          branchLine: 'ซุปเปอร์ดรัก สาขา ตลาดเทพเจริญ',
+        },
+      };
+
+      var root = document.getElementById('letterRoot');
+      var statusEl = document.getElementById('pdfStatus');
+      var buttons = document.querySelectorAll('[data-sample]');
+      var currentKey = 'improve';
+
+      function showSample(key) {
+        currentKey = SAMPLES[key] ? key : 'improve';
+        window.WlLetter.mountLetter(root, SAMPLES[currentKey]);
+        for (var i = 0; i < buttons.length; i++) {
+          buttons[i].classList.toggle('is-active', buttons[i].getAttribute('data-sample') === currentKey);
+        }
+        statusEl.textContent = '';
+      }
+
+      for (var i = 0; i < buttons.length; i++) {
+        buttons[i].addEventListener('click', function () {
+          showSample(this.getAttribute('data-sample'));
+        });
+      }
+
+      document.getElementById('btnPrint').addEventListener('click', function () {
+        window.print();
+      });
+
+      document.getElementById('btnPdf').addEventListener('click', async function () {
+        statusEl.textContent = 'กำลังสร้างไฟล์ PDF...';
+        try {
+          var res = await window.WlLetter.buildLetterPdf(root);
+          var memo = (SAMPLES[currentKey].memoNo || currentKey).replace(/[^\w.-]+/g, '_');
+          res.pdf.save(memo + '.pdf');
+          statusEl.textContent = 'สร้างไฟล์ PDF เรียบร้อย';
+        } catch (err) {
+          statusEl.textContent = err && err.message ? err.message : 'สร้างไฟล์ PDF ไม่สำเร็จ';
+        }
+      });
+
+      var qs = new URLSearchParams(window.location.search);
+      showSample(qs.get('sample') || 'improve');
+    })();
+  </script>
+</body>
+</html>

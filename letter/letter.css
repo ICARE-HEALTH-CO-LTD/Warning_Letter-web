@@ -1,0 +1,369 @@
+/* Warning Letter A4 print & PDF stylesheet (unthemed, exact match to paper samples). */
+
+/* Company CI: TH Sarabun New 14 pt (user, 2026-11-30; F-MEMO template uses sz=28 half-points). */
+@font-face {
+  font-family: 'TH Sarabun New';
+  src: url('../vendor/fonts/THSarabunNew-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'TH Sarabun New';
+  src: url('../vendor/fonts/THSarabunNew-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: block;
+}
+
+@font-face {
+  font-family: 'Sarabun';
+  src: url('../vendor/fonts/Sarabun-Regular.ttf') format('truetype');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+
+@font-face {
+  font-family: 'Sarabun';
+  src: url('../vendor/fonts/Sarabun-Bold.ttf') format('truetype');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+
+:root {
+  --wl-paper-w: 210mm;
+  --wl-paper-h: 297mm;
+  --wl-paper-ink: #111111;
+  --wl-paper-bg: #ffffff;
+  --wl-paper-placeholder-border: #c5ccd6;
+  --wl-paper-placeholder-bg: #f8fafc;
+  --wl-paper-placeholder-ink: #64748b;
+}
+
+@page {
+  size: A4 portrait;
+  margin: 0;
+}
+
+/* Preview harness chrome (hidden when printing or rasterizing .wl-a4-page) */
+.wl-letter-shell {
+  margin: 0;
+  padding: 0;
+  background: #e9edf2;
+  color: #1e293b;
+  font-family: 'TH Sarabun New', 'Sarabun', sans-serif;
+}
+
+.wl-letter-toolbar {
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 16px;
+  background: #ffffff;
+  border-bottom: 1px solid #d5dce4;
+}
+
+.wl-letter-toolbar-group {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+}
+
+.wl-letter-btn {
+  appearance: none;
+  border: 1px solid #cbd5e1;
+  background: #ffffff;
+  color: #0f172a;
+  font-family: inherit;
+  font-size: 14px;
+  line-height: 1.4;
+  padding: 6px 12px;
+  border-radius: 8px;
+  cursor: pointer;
+}
+
+.wl-letter-btn:hover {
+  background: #f1f5f9;
+}
+
+.wl-letter-btn:focus-visible {
+  outline: 2px solid #0d6e5b;
+  outline-offset: 2px;
+}
+
+.wl-letter-btn.is-active {
+  background: #0d6e5b;
+  border-color: #0d6e5b;
+  color: #ffffff;
+}
+
+.wl-letter-btn--primary {
+  background: #0d6e5b;
+  border-color: #0d6e5b;
+  color: #ffffff;
+}
+
+.wl-letter-btn--primary:hover {
+  background: #0a5647;
+}
+
+.wl-letter-status {
+  font-size: 13px;
+  color: #475569;
+  padding: 0 4px;
+}
+
+.wl-letter-stage {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+  padding: 20px 12px 32px;
+}
+
+/* Official A4 sheet */
+.wl-letter-doc {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 16px;
+}
+
+.wl-a4-page {
+  box-sizing: border-box;
+  position: relative;
+  width: var(--wl-paper-w);
+  height: var(--wl-paper-h);
+  background: var(--wl-paper-bg);
+  color: var(--wl-paper-ink);
+  font-family: 'TH Sarabun New', 'Sarabun', sans-serif;
+  font-size: 14pt;
+  line-height: 1.25; /* 14pt x 1.25 = ~23.3px per line, what PAGE1_CAP / CONT_CAP in letter.js assume */
+  letter-spacing: 0;
+  overflow: hidden;
+  box-shadow: 0 2px 12px rgba(15, 23, 42, 0.12);
+  page-break-after: always;
+  break-after: page;
+}
+
+.wl-a4-page:last-child {
+  page-break-after: auto;
+  break-after: auto;
+}
+
+/* Header band (repeated on every A4 page) */
+.wl-letter-header-band {
+  position: relative;
+  width: 210mm;
+  height: 35.85mm; /* F-MEMO template header: 7534275 x 1290493 EMU */
+  overflow: hidden;
+  background: var(--wl-paper-bg);
+}
+
+.wl-letter-header-img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  object-position: top center;
+}
+
+.wl-letter-header-placeholder {
+  display: none;
+  box-sizing: border-box;
+  width: 100%;
+  height: 100%;
+  border-bottom: 1px dashed var(--wl-paper-placeholder-border);
+  background: var(--wl-paper-placeholder-bg);
+}
+
+.wl-letter-header-band.is-missing .wl-letter-header-img {
+  display: none;
+}
+
+.wl-letter-header-band.is-missing .wl-letter-header-placeholder {
+  display: block;
+}
+
+/* Page body area */
+.wl-letter-body {
+  box-sizing: border-box;
+  padding: 5mm 20mm 24mm 25mm;
+}
+
+.wl-letter-body--cont {
+  padding-top: 8mm;
+}
+
+/* Top memo number (left, no "ที่" prefix) & Thai date (right) */
+.wl-letter-memo {
+  margin: 0;
+  min-height: 6mm;
+  font-size: 14pt;
+  font-weight: 400;
+}
+
+.wl-letter-date {
+  margin: 4mm 0 4mm 106mm;
+  font-size: 14pt;
+}
+
+/* Subject / To / Enclosure rows */
+.wl-letter-meta {
+  margin: 0 0 4mm 0;
+}
+
+.wl-letter-meta-row {
+  display: grid;
+  grid-template-columns: 28mm 1fr;
+  align-items: baseline;
+  margin-bottom: 1.5mm;
+}
+
+.wl-letter-meta-row--enclosure {
+  margin-top: 3.5mm;
+}
+
+.wl-letter-meta-label {
+  white-space: nowrap;
+}
+
+/* Intro paragraph */
+.wl-letter-intro {
+  margin: 4mm 0 4.5mm 0;
+  text-indent: 14mm;
+}
+
+/* Deduction items table */
+.wl-letter-items {
+  margin: 0 0 4mm 6mm;
+}
+
+.wl-letter-item {
+  display: grid;
+  grid-template-columns: 16mm 22mm 23mm 1fr;
+  column-gap: 2mm;
+  align-items: baseline;
+  margin-bottom: 1.2mm;
+}
+
+.wl-letter-item-no,
+.wl-letter-item-date,
+.wl-letter-item-pts {
+  white-space: nowrap;
+}
+
+.wl-letter-item-reason {
+  word-break: break-word;
+  overflow-wrap: anywhere;
+}
+
+/* Closing paragraphs */
+.wl-letter-closing {
+  margin-top: 6mm;
+}
+
+.wl-letter-closing-p {
+  margin: 0 0 1.8mm 0;
+  text-indent: 14mm;
+}
+
+/* Two-column signature block */
+.wl-letter-sigs {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  column-gap: 10mm;
+  margin-top: 12mm;
+  text-align: center;
+}
+
+.wl-sig-col {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+}
+
+.wl-sig-heading {
+  margin: 0 0 2mm 0;
+}
+
+.wl-sig-space {
+  width: 56mm;
+  height: 24mm;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  margin: 1mm 0;
+}
+
+.wl-sig-img {
+  max-width: 54mm;
+  max-height: 24mm;
+  object-fit: contain;
+  display: block;
+}
+
+.wl-sig-placeholder {
+  display: none;
+  box-sizing: border-box;
+  width: 48mm;
+  height: 18mm;
+  border: 1px dashed var(--wl-paper-placeholder-border);
+  background: var(--wl-paper-placeholder-bg);
+}
+
+.wl-sig-director-box.is-missing .wl-sig-img {
+  display: none;
+}
+
+.wl-sig-director-box.is-missing .wl-sig-placeholder {
+  display: block;
+}
+
+.wl-sig-line {
+  margin: 0;
+  line-height: 1.25;
+}
+
+/* Footer repeated on every page */
+.wl-letter-footer {
+  position: absolute;
+  right: 20mm;
+  bottom: 12mm;
+  font-size: 14pt;
+  font-weight: 400;
+  letter-spacing: 0.01em;
+}
+
+@media print {
+  .wl-letter-shell {
+    background: #ffffff;
+  }
+
+  .no-print,
+  .wl-letter-toolbar {
+    display: none !important;
+  }
+
+  .wl-letter-stage,
+  .wl-letter-doc {
+    display: block;
+    padding: 0;
+    margin: 0;
+    gap: 0;
+  }
+
+  .wl-a4-page {
+    box-shadow: none;
+    margin: 0;
+  }
+}

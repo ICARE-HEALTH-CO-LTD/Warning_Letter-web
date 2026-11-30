@@ -1,0 +1,570 @@
+<!DOCTYPE html>
+<html lang="th" data-theme="cloud-mint" data-shell="a">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="wl-api-base" content="https://ilqjobhohgwetfnhmxxz.supabase.co/functions/v1" />
+  <title>ระบบบันทึกคะแนนวินัย แต้มฉุกเฉิน และใบเตือน</title>
+  <link rel="stylesheet" href="letter/letter.css" />
+  <link rel="stylesheet" href="app.css" />
+</head>
+<body>
+  <!-- Glassy Floating Bubble Background -->
+  <div class="wl-bubble-bg no-print" aria-hidden="true">
+    <div class="wl-orb wl-orb-1"></div>
+    <div class="wl-orb wl-orb-2"></div>
+    <div class="wl-orb wl-orb-3"></div>
+    <div class="wl-orb wl-orb-4"></div>
+  </div>
+
+  <!-- Auth / Boot Gate -->
+  <section id="wl-gate" class="wl-gate-wrap" aria-live="polite">
+    <div class="wl-glass wl-gate-card">
+      <div class="wl-brand">
+        <div class="wl-brand-mark" aria-hidden="true">
+          <svg class="wl-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        </div>
+        <div class="wl-brand-text">
+          <div class="wl-brand-title">ระบบบันทึกคะแนนวินัยและใบเตือน</div>
+          <div class="wl-brand-sub">Warning Letter Module · Healthlead</div>
+        </div>
+      </div>
+      <div id="gate-message" class="wl-notice">กำลังตรวจสอบสิทธิ์จาก Job Tracker...</div>
+      <div id="gate-config-wrap" hidden>
+        <div class="wl-field">
+          <label class="wl-label" for="inp-api-base">Edge Functions Base URL (สำหรับตั้งค่าครั้งแรกบนอุปกรณ์นี้)</label>
+          <input id="inp-api-base" class="wl-input" type="url" placeholder="https://&lt;project-ref&gt;.supabase.co/functions/v1" />
+          <span class="wl-hint">ระบบไม่ฝังรหัสโปรเจกต์ในโค้ด สามารถกำหนดผ่าน meta tag wl-api-base หรือพารามิเตอร์ ?api= ได้</span>
+        </div>
+        <div style="margin-top:10px; display:flex; gap:8px;">
+          <button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-save-api-base">บันทึกและเชื่อมต่อใหม่</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- Main Hybrid A+B Application Shell -->
+  <div id="wl-app" class="wl-app-root" hidden>
+    <!-- Shell B Left Glass Sidebar Rail (>= 1024px for ADMIN / AUDIT / Approvers) -->
+    <aside class="wl-sidebar no-print" id="wl-sidebar" aria-label="เมนูนำทางหลัก">
+      <div class="wl-side-brand">
+        <div class="wl-brand-mark" aria-hidden="true">
+          <svg class="wl-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+        </div>
+        <div class="wl-brand-text">
+          <div class="wl-brand-title">Warning Letter</div>
+          <div class="wl-brand-sub" id="side-role-sub">Operations Workbench</div>
+        </div>
+      </div>
+
+      <div>
+        <div class="wl-side-group-title">งานประจำสาขา / แผนก</div>
+        <nav class="wl-side-nav">
+          <button type="button" class="wl-side-btn" data-nav="branch" aria-current="page">
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+              <span>แดชบอร์ดสาขา</span>
+            </span>
+          </button>
+          <button type="button" class="wl-side-btn" data-nav="record">
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+              <span>บันทึกคะแนน / ฉุกเฉิน</span>
+            </span>
+          </button>
+          <button type="button" class="wl-side-btn" data-nav="weekly">
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+              <span>ส่งประจำสัปดาห์</span>
+            </span>
+            <span class="wl-side-count" id="side-week-badge" hidden>!</span>
+          </button>
+        </nav>
+      </div>
+
+      <div id="side-ops-group" hidden>
+        <div class="wl-side-group-title">การอนุมัติและงานแอดมิน</div>
+        <nav class="wl-side-nav">
+          <button type="button" class="wl-side-btn" data-nav="approval" id="side-nav-approval" hidden>
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+              <span>กล่องอนุมัติ / โซน</span>
+            </span>
+            <span class="wl-side-count tabular" id="side-appr-count">0</span>
+          </button>
+          <button type="button" class="wl-side-btn" data-nav="admin" id="side-nav-admin" hidden>
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/><line x1="16" y1="17" x2="8" y2="17"/></svg>
+              <span>ศูนย์ควบคุมแอดมิน</span>
+            </span>
+            <span class="wl-side-count tabular" id="side-admin-count">0</span>
+          </button>
+        </nav>
+      </div>
+
+      <div class="wl-side-foot">
+        <div style="font-weight:700; color:var(--text-primary);" id="side-user-name">-</div>
+        <div class="wl-hint" id="side-unit-meta">-</div>
+        <div class="wl-hint tabular" id="side-year-meta">-</div>
+      </div>
+    </aside>
+
+    <!-- Right Workspace Column -->
+    <div class="wl-workspace">
+      <!-- Top Bar (Floating Pill in Shell A; Slim Command Bar in Shell B) -->
+      <header class="wl-topbar-wrap no-print">
+        <div class="wl-topbar">
+          <div class="wl-brand">
+            <div class="wl-brand-mark" aria-hidden="true">
+              <svg class="wl-icon" viewBox="0 0 24 24"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/><path d="m9 12 2 2 4-4"/></svg>
+            </div>
+            <div class="wl-brand-text">
+              <div class="wl-brand-title" id="top-title">ระบบบันทึกคะแนนวินัยและใบเตือน</div>
+              <div class="wl-brand-sub tabular" id="top-sub">กำลังโหลดข้อมูล...</div>
+            </div>
+          </div>
+
+          <div class="wl-topbar-right">
+            <!-- 4 Pastel Theme Switcher -->
+            <div class="wl-theme-bar" role="group" aria-label="เลือกธีมสีพาสเทล">
+              <span class="wl-theme-label">ธีมสี</span>
+              <button type="button" class="wl-swatch" data-set-theme="cloud-mint" aria-pressed="true" aria-label="ธีมมิ้นต์เวชภัณฑ์" title="มิ้นต์เวชภัณฑ์">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="wl-swatch" data-set-theme="lavender-mist" aria-pressed="false" aria-label="ธีมลาเวนเดอร์อ่อน" title="ลาเวนเดอร์อ่อน">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="wl-swatch" data-set-theme="peach-blossom" aria-pressed="false" aria-label="ธีมพีชละมุน" title="พีชละมุน">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+              <button type="button" class="wl-swatch" data-set-theme="sky-porcelain" aria-pressed="false" aria-label="ธีมฟ้าพอร์ซเลน" title="ฟ้าพอร์ซเลน">
+                <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="3"><polyline points="20 6 9 17 4 12"/></svg>
+              </button>
+            </div>
+            <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-refresh-all" aria-label="รีเฟรชข้อมูล">
+              <svg class="wl-icon wl-icon-sm" viewBox="0 0 24 24"><polyline points="23 4 23 10 17 10"/><path d="M20.49 15a9 9 0 1 1-2.12-9.36L23 10"/></svg>
+              <span>รีเฟรช</span>
+            </button>
+          </div>
+        </div>
+      </header>
+
+      <!-- Shell A Desktop Pill Tabs (>= 1024px for Branch/Dept USER) -->
+      <nav class="wl-desktop-tabs no-print" aria-label="เมนูหลัก">
+        <div class="wl-tab-strip" role="tablist">
+          <button type="button" class="wl-tab-btn" role="tab" data-nav="branch" aria-selected="true">
+            <svg class="wl-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+            <span>แดชบอร์ดสาขา</span>
+          </button>
+          <button type="button" class="wl-tab-btn" role="tab" data-nav="record" aria-selected="false">
+            <svg class="wl-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+            <span>บันทึกคะแนน</span>
+          </button>
+          <button type="button" class="wl-tab-btn" role="tab" data-nav="weekly" aria-selected="false">
+            <svg class="wl-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+            <span>ส่งประจำสัปดาห์</span>
+          </button>
+          <button type="button" class="wl-tab-btn" role="tab" data-nav="approval" id="tab-nav-approval" aria-selected="false" hidden>
+            <svg class="wl-icon" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+            <span>กล่องอนุมัติ</span>
+            <span class="wl-nav-count tabular" id="tab-appr-count">0</span>
+          </button>
+          <button type="button" class="wl-tab-btn" role="tab" data-nav="admin" id="tab-nav-admin" aria-selected="false" hidden>
+            <svg class="wl-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/></svg>
+            <span>แอดมิน</span>
+            <span class="wl-nav-count tabular" id="tab-admin-count">0</span>
+          </button>
+        </div>
+      </nav>
+
+      <!-- Main Content -->
+      <main class="wl-main">
+
+        <!-- =================================================================
+             SCREEN 1: BRANCH / DEPARTMENT DASHBOARD
+             ================================================================= -->
+        <section id="screen-branch" class="wl-screen is-active" aria-labelledby="h-branch">
+          <div class="wl-page-head">
+            <div class="wl-page-head-row">
+              <div>
+                <h1 id="h-branch" class="wl-h1">แดชบอร์ดสาขา / แผนก</h1>
+                <p class="wl-subtitle tabular" id="branch-subtitle">คะแนนทั้งหมดคำนวณอัตโนมัติจากรายการที่อนุมัติแล้วเท่านั้น</p>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-export-year">
+                  <svg class="wl-icon wl-icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>Export ไฟล์นำส่ง</span>
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Unit + Score Year Scope Picker (Custom PastelSelect) -->
+          <div class="wl-scope-bar">
+            <div class="wl-field" id="wrap-active-unit" hidden>
+              <span class="wl-label" id="lbl-active-unit">เลือกสาขา / แผนก</span>
+              <div id="ps-active-unit"></div>
+            </div>
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-score-year">ปีคะแนน (26 ธ.ค. – 25 ธ.ค.)</span>
+              <div id="ps-score-year"></div>
+            </div>
+          </div>
+
+          <!-- Hero Summary Card -->
+          <article class="wl-glass wl-hero-card">
+            <div>
+              <span class="wl-badge wl-badge-warning" id="branch-week-badge">กำลังตรวจสอบสถานะประจำสัปดาห์...</span>
+              <div class="wl-hero-display tabular" id="branch-hero-metric">-</div>
+              <p class="wl-subtitle" id="branch-hero-desc">ส่งรายงานทุกวันจันทร์ผ่านปุ่มคัดลอกข้อความแจ้งกลุ่ม LINE เพื่อยืนยันว่าตรวจสอบครบแล้ว</p>
+            </div>
+            <div class="wl-hero-actions">
+              <button type="button" class="wl-btn wl-btn-primary" data-jump="weekly">
+                <svg class="wl-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>ส่งประจำสัปดาห์ / คัดลอกแจ้งกลุ่ม</span>
+              </button>
+              <button type="button" class="wl-btn wl-btn-secondary" data-jump="record">
+                <svg class="wl-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+                <span>บันทึกหักคะแนน / ฉุกเฉิน</span>
+              </button>
+            </div>
+          </article>
+
+          <!-- Pending & Signed Upload Notices -->
+          <div class="wl-alert-strip" id="branch-alert-strip"></div>
+
+          <!-- Filter Pills -->
+          <div class="wl-pills" id="branch-filter-pills" role="group" aria-label="กรองรายชื่อพนักงาน">
+            <button type="button" class="wl-pill" data-staff-filter="all" aria-pressed="true">ทั้งหมด</button>
+            <button type="button" class="wl-pill" data-staff-filter="risk" aria-pressed="false">ใกล้ถึงเกณฑ์ใบเตือน</button>
+            <button type="button" class="wl-pill" data-staff-filter="card" aria-pressed="false">มีใบเตือนแต้มฉุกเฉิน</button>
+            <button type="button" class="wl-pill" data-staff-filter="pending" aria-pressed="false">มีรายการรออนุมัติ / ส่งกลับ</button>
+          </div>
+
+          <!-- Staff List (Cards in Shell A / Mobile; Responsive Table in Shell B Desktop) -->
+          <div id="branch-staff-container"></div>
+        </section>
+
+        <!-- =================================================================
+             SCREEN 2: RECORD DEDUCTION / EMERGENCY EVENT
+             ================================================================= -->
+        <section id="screen-record" class="wl-screen" aria-labelledby="h-record">
+          <div class="wl-page-head">
+            <h1 id="h-record" class="wl-h1">บันทึกหักคะแนนวินัย / เหตุการณ์ฉุกเฉิน</h1>
+            <p class="wl-subtitle" id="record-subtitle">ระบบคำนวณคะแนนอัตโนมัติตามกติกาปีคะแนนที่เลือก</p>
+          </div>
+
+          <div class="wl-record-layout">
+            <form id="record-form" class="wl-glass wl-form-card" novalidate>
+              <!-- Record Mode Switch -->
+              <div class="wl-segment" role="group" aria-label="ประเภทการบันทึก">
+                <button type="button" class="wl-seg-btn" data-rec-mode="deduction" aria-pressed="true">หักคะแนนวินัย (100 คะแนน)</button>
+                <button type="button" class="wl-seg-btn" data-rec-mode="emergency" aria-pressed="false">เหตุการณ์ฉุกเฉิน (โบนัส)</button>
+              </div>
+
+              <!-- Branch selector for Audit / Admin / Multi-unit approvers -->
+              <div class="wl-field" id="wrap-rec-unit" hidden>
+                <span class="wl-label" id="lbl-rec-unit">สาขา / แผนกที่ต้องการบันทึก</span>
+                <div id="ps-rec-unit"></div>
+              </div>
+
+              <!-- Employee Picker -->
+              <div class="wl-field" id="field-rec-emp">
+                <span class="wl-label" id="lbl-rec-emp">พนักงาน</span>
+                <div id="ps-rec-emp"></div>
+                <span class="wl-error-msg">กรุณาเลือกพนักงาน</span>
+              </div>
+
+              <!-- Date + Conditional Days -->
+              <div class="wl-form-row-2">
+                <div class="wl-field" id="field-rec-date">
+                  <label class="wl-label" for="inp-rec-date" id="lbl-rec-date">วันที่เกิดเหตุ</label>
+                  <input id="inp-rec-date" class="wl-input tabular" type="date" />
+                  <span class="wl-hint" id="hint-rec-date">จัดเข้ารอบปีคะแนนอัตโนมัติ</span>
+                  <span class="wl-error-msg">กรุณาระบุวันที่ให้ถูกต้อง</span>
+                </div>
+                <div class="wl-field" id="wrap-rec-days" hidden>
+                  <label class="wl-label" for="inp-rec-days" id="lbl-rec-days">จำนวนวัน</label>
+                  <input id="inp-rec-days" class="wl-input tabular" type="number" min="0.5" step="0.5" value="1" />
+                  <span class="wl-hint" id="hint-rec-days">ใช้คำนวณคะแนนต่อวัน หรือจำนวนวันลาฉุกเฉิน</span>
+                </div>
+              </div>
+
+              <!-- Emergency-only toggle: Also deduct discipline -->
+              <div id="wrap-rec-also" hidden>
+                <label class="wl-check-card">
+                  <input type="checkbox" id="chk-rec-also" />
+                  <div>
+                    <div style="font-weight:600; font-size:var(--text-ui);">หักคะแนนวินัยด้วย (บันทึกคู่ 2 ระบบในครั้งเดียว)</div>
+                    <div class="wl-hint">เหตุการณ์ฉุกเฉินนับทันทีเมื่อบันทึก ส่วนรายการหักคะแนนวินัยจะเข้าขั้นตอนอนุมัติของสาขา</div>
+                  </div>
+                </label>
+              </div>
+
+              <!-- Rule Picker -->
+              <div class="wl-field" id="wrap-rec-rule">
+                <span class="wl-label" id="lbl-rec-rule">หัวข้อระเบียบที่หักคะแนน</span>
+                <div id="ps-rec-rule"></div>
+                <span class="wl-error-msg">กรุณาเลือกหัวข้อระเบียบ</span>
+              </div>
+
+              <!-- Reason / Cause -->
+              <div class="wl-field" id="field-rec-reason">
+                <label class="wl-label" for="inp-rec-reason" id="lbl-rec-reason">รายละเอียดเหตุผล (แสดงบนใบเตือนว่า "เนื่องจาก...")</label>
+                <textarea id="inp-rec-reason" class="wl-textarea" placeholder="เช่น พนักงานเข้างานสายเวลา 8 นาที"></textarea>
+                <span class="wl-error-msg">กรุณาระบุรายละเอียดเหตุผลก่อนบันทึก</span>
+              </div>
+
+              <!-- Evidence Uploader (Bottom Sheet Trigger) -->
+              <div class="wl-field">
+                <span class="wl-label">หลักฐานประกอบ (รูปภาพ หรือ PDF สูงสุด 10 MB ต่อไฟล์)</span>
+                <button type="button" class="wl-upload-zone" id="btn-rec-upload">
+                  <svg class="wl-icon wl-icon-lg" style="color:var(--color-primary);" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+                  <span style="font-weight:600; font-size:var(--text-ui);">แตะเพื่อถ่ายรูปด้วยกล้อง หรือเลือกไฟล์หลักฐาน</span>
+                  <span class="wl-hint">อัปโหลดตรงไปยัง Private Storage ของระบบ (ไม่ผ่าน Google Drive)</span>
+                </button>
+                <div class="wl-file-list" id="rec-file-list"></div>
+              </div>
+
+              <div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">
+                <button type="button" class="wl-btn wl-btn-secondary" data-jump="branch">กลับแดชบอร์ด</button>
+                <button type="submit" class="wl-btn wl-btn-primary" id="btn-rec-submit">บันทึกรายการ</button>
+              </div>
+            </form>
+
+            <!-- Live Threshold Impact Side Panel -->
+            <aside class="wl-glass wl-impact-panel" id="rec-impact-panel" aria-live="polite">
+              <h2 class="wl-h2">สรุปผลกระทบก่อนบันทึก</h2>
+              <div class="wl-impact-metric">
+                <div class="wl-hint" id="impact-label">คะแนนที่คำนวณตามระเบียบ</div>
+                <div style="font-size:1.75rem; font-weight:700; margin:4px 0;" class="tabular" id="impact-pts">-</div>
+                <div class="wl-hint tabular" id="impact-range">เลือกพนักงานและระเบียบเพื่อดูยอดคาดการณ์</div>
+                <div class="wl-meter-track" style="margin-top:10px;">
+                  <div class="wl-meter-fill" id="impact-bar" style="width:0%;"></div>
+                </div>
+              </div>
+              <div id="impact-step-wrap"></div>
+              <div style="border-top:1px solid var(--border-hairline); padding-top:var(--space-3); display:flex; flex-direction:column; gap:4px;">
+                <div class="wl-hint" style="font-weight:700;">เส้นทางอนุมัติของหน่วยงาน</div>
+                <div class="wl-hint" id="impact-wf-desc">-</div>
+              </div>
+            </aside>
+          </div>
+        </section>
+
+        <!-- =================================================================
+             SCREEN 3: WEEKLY CHECKLIST + LINE COPY
+             ================================================================= -->
+        <section id="screen-weekly" class="wl-screen" aria-labelledby="h-weekly">
+          <div class="wl-page-head">
+            <div class="wl-page-head-row">
+              <div>
+                <h1 id="h-weekly" class="wl-h1">ส่งประจำสัปดาห์ และคัดลอกแจ้งกลุ่ม LINE</h1>
+                <p class="wl-subtitle">คัดรายการตามวันที่บันทึก (รวมรายการย้อนหลัง) · กดปุ่มคัดลอกเพื่อคัดลอกข้อความและยืนยันส่งประจำสัปดาห์ในครั้งเดียว</p>
+              </div>
+              <span class="wl-badge wl-badge-warning" id="wk-status-badge">-</span>
+            </div>
+          </div>
+
+          <div class="wl-weekly-grid">
+            <div class="wl-glass wl-form-card">
+              <h2 class="wl-h2">กำหนดช่วงวันที่บันทึกและตารางงาน</h2>
+              <div class="wl-form-row-2">
+                <div class="wl-field">
+                  <label class="wl-label" for="inp-wk-from">ตั้งแต่ (จันทร์)</label>
+                  <input id="inp-wk-from" class="wl-input tabular" type="date" />
+                </div>
+                <div class="wl-field">
+                  <label class="wl-label" for="inp-wk-to">ถึง (อาทิตย์)</label>
+                  <input id="inp-wk-to" class="wl-input tabular" type="date" />
+                </div>
+              </div>
+              <div class="wl-field">
+                <label class="wl-label" for="inp-wk-free">ข้อความอัพเดทตารางงานเพิ่มเติม (ไม่บังคับ)</label>
+                <textarea id="inp-wk-free" class="wl-textarea" placeholder="เช่น สลับกะ นาง บี 01/12/2569 (ขึ้นบรรทัดใหม่ได้หลายรายการ)"></textarea>
+              </div>
+              <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-wk-refresh">ดึงข้อความล่าสุด</button>
+                <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-wk-nothing">ยืนยันสัปดาห์นี้ไม่มีรายการ</button>
+              </div>
+            </div>
+
+            <div class="wl-glass wl-form-card">
+              <h2 class="wl-h2">ตัวอย่างข้อความแจ้งกลุ่ม Audit LINE</h2>
+              <pre class="wl-line-preview tabular" id="wk-preview">กำลังดึงข้อมูล...</pre>
+              <button type="button" class="wl-btn wl-btn-primary" id="btn-wk-copy">
+                <svg class="wl-icon" viewBox="0 0 24 24"><rect x="9" y="9" width="13" height="13" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
+                <span>คัดลอกข้อความแจ้งกลุ่ม</span>
+              </button>
+              <div id="wk-fallback-wrap" hidden>
+                <div class="wl-field">
+                  <label class="wl-label" for="inp-wk-fallback">คัดลอกด้วยตนเอง (เบราว์เซอร์ไม่อนุญาต Clipboard อัตโนมัติ)</label>
+                  <textarea id="inp-wk-fallback" class="wl-textarea tabular" readonly></textarea>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =================================================================
+             SCREEN 4: APPROVAL INBOX & ZONE DASHBOARD
+             ================================================================= -->
+        <section id="screen-approval" class="wl-screen" aria-labelledby="h-approval">
+          <div class="wl-page-head">
+            <h1 id="h-approval" class="wl-h1">กล่องอนุมัติและภาพรวมโซน</h1>
+            <p class="wl-subtitle">ตรวจสอบหลักฐาน อนุมัติทีละรายการหรือหลายรายการพร้อมกัน · ระบบป้องกันไม่ให้ผู้อนุมัติขั้นที่ 1 อนุมัติซ้ำในขั้นที่ 2</p>
+          </div>
+
+          <!-- Zone Summary & Missing Weekly Checklists -->
+          <div class="wl-kpi-grid" id="zone-kpi-grid"></div>
+          <div id="zone-missing-wrap" style="margin-bottom:var(--space-4);"></div>
+
+          <!-- Step Filter Pills -->
+          <div class="wl-pills" id="appr-filter-pills" role="group" aria-label="กรองขั้นอนุมัติ">
+            <button type="button" class="wl-pill" data-appr-filter="all" aria-pressed="true">ทั้งหมด</button>
+            <button type="button" class="wl-pill" data-appr-filter="PENDING_1" aria-pressed="false">รอขั้น 1</button>
+            <button type="button" class="wl-pill" data-appr-filter="PENDING_2" aria-pressed="false">รอขั้น 2</button>
+          </div>
+
+          <!-- Approval Queue Table / List -->
+          <div class="wl-glass wl-table-card" id="appr-queue-card"></div>
+
+          <!-- Floating Contextual Bulk Approve Bar -->
+          <div class="wl-bulk-bar" id="bulk-action-bar" role="region" aria-label="แถบอนุมัติหลายรายการ">
+            <span id="bulk-count-text" class="tabular">เลือกแล้ว 0 รายการ</span>
+            <div style="display:flex; gap:8px;">
+              <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-bulk-clear">ล้างที่เลือก</button>
+              <button type="button" class="wl-btn wl-btn-success wl-btn-sm" id="btn-bulk-approve">อนุมัติรายการที่เลือกทั้งหมด</button>
+            </div>
+          </div>
+
+          <!-- Zone Units Overview -->
+          <div style="margin-top:var(--space-5);">
+            <h2 class="wl-h2" style="margin-bottom:var(--space-3);">สถานะรายสาขา / แผนกในความดูแล</h2>
+            <div class="wl-glass wl-table-card" id="zone-units-card"></div>
+          </div>
+        </section>
+
+        <!-- =================================================================
+             SCREEN 5: ADMIN OPERATIONS CENTER
+             ================================================================= -->
+        <section id="screen-admin" class="wl-screen" aria-labelledby="h-admin">
+          <div class="wl-page-head">
+            <h1 id="h-admin" class="wl-h1">ศูนย์ควบคุมแอดมิน</h1>
+            <p class="wl-subtitle">ออกใบเตือนผ่าน DocGen, จัดการ Alert-only, รายชื่อพนักงาน, โซนและขั้นอนุมัติ, กฎการหักคะแนน, ติดตาม Export, นำเข้าประวัติ และดูประวัติแก้ไข</p>
+          </div>
+
+          <div class="wl-kpi-grid" id="admin-kpi-grid"></div>
+
+          <div class="wl-subtabs" id="admin-subtabs" role="tablist" aria-label="หมวดหมู่งานแอดมิน">
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="letters" aria-selected="true">คิวใบเตือน</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="alerts" aria-selected="false">แจ้งเตือน (Alert-only)</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="roster" aria-selected="false">รายชื่อพนักงาน</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="setup" aria-selected="false">สาขา / โซน / ขั้นอนุมัติ</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="rules" aria-selected="false">กฎการหักคะแนน</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="tracking" aria-selected="false">ส่งสัปดาห์ / Export</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="import" aria-selected="false">นำเข้าประวัติ</button>
+            <button type="button" class="wl-subtab" role="tab" data-adm-tab="log" aria-selected="false">ประวัติแก้ไข (Log)</button>
+          </div>
+
+          <div id="admin-panel-host"></div>
+        </section>
+
+      </main>
+    </div>
+  </div>
+
+  <!-- Mobile Floating Bottom Glass Dock (< 1024px for all roles) -->
+  <nav class="wl-mobile-dock no-print" id="wl-mobile-dock" aria-label="เมนูหลักมือถือ" hidden>
+    <button type="button" class="wl-dock-btn" data-nav="branch" aria-selected="true">
+      <svg class="wl-icon" viewBox="0 0 24 24"><rect x="3" y="3" width="7" height="9" rx="2"/><rect x="14" y="3" width="7" height="5" rx="2"/><rect x="14" y="12" width="7" height="9" rx="2"/><rect x="3" y="16" width="7" height="5" rx="2"/></svg>
+      <span>สาขา</span>
+    </button>
+    <button type="button" class="wl-dock-btn" data-nav="record" aria-selected="false">
+      <svg class="wl-icon" viewBox="0 0 24 24"><circle cx="12" cy="12" r="9"/><line x1="12" y1="8" x2="12" y2="16"/><line x1="8" y1="12" x2="16" y2="12"/></svg>
+      <span>บันทึก</span>
+    </button>
+    <button type="button" class="wl-dock-btn" data-nav="weekly" aria-selected="false">
+      <svg class="wl-icon" viewBox="0 0 24 24"><path d="M9 5H7a2 2 0 0 0-2 2v12a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V7a2 2 0 0 0-2-2h-2"/><rect x="9" y="3" width="6" height="4" rx="1"/><path d="m9 14 2 2 4-4"/></svg>
+      <span>สัปดาห์</span>
+    </button>
+    <button type="button" class="wl-dock-btn" data-nav="approval" id="dock-nav-approval" aria-selected="false" hidden>
+      <svg class="wl-icon" viewBox="0 0 24 24"><polyline points="22 12 16 12 14 15 10 15 8 12 2 12"/><path d="M5.45 5.11 2 12v6a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-6l-3.45-6.89A2 2 0 0 0 16.76 4H7.24a2 2 0 0 0-1.79 1.11z"/></svg>
+      <span>อนุมัติ</span>
+      <span class="wl-dock-dot tabular" id="dock-appr-count" hidden>0</span>
+    </button>
+    <button type="button" class="wl-dock-btn" data-nav="admin" id="dock-nav-admin" aria-selected="false" hidden>
+      <svg class="wl-icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><polyline points="14 2 14 8 20 8"/><line x1="16" y1="13" x2="8" y2="13"/></svg>
+      <span>แอดมิน</span>
+      <span class="wl-dock-dot tabular" id="dock-admin-count" hidden>0</span>
+    </button>
+  </nav>
+
+  <!-- Hidden file inputs for Camera & File Library -->
+  <input type="file" id="hidden-file-camera" accept="image/*" capture="environment" hidden />
+  <input type="file" id="hidden-file-library" accept="image/*,application/pdf" multiple hidden />
+  <input type="file" id="hidden-file-signed" accept="image/*,application/pdf" hidden />
+
+  <!-- Right Slide-Over Drawer: Staff History & Record Actions -->
+  <div class="wl-drawer-overlay no-print" id="staff-drawer-overlay" role="dialog" aria-modal="true" aria-labelledby="drawer-title">
+    <div class="wl-drawer">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+        <div>
+          <h2 id="drawer-title" class="wl-h2">รายละเอียดพนักงาน</h2>
+          <div class="wl-hint tabular" id="drawer-sub"></div>
+        </div>
+        <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-close-drawer">ปิด</button>
+      </div>
+      <div id="drawer-body" style="display:flex; flex-direction:column; gap:12px;"></div>
+    </div>
+  </div>
+
+  <!-- Upload Evidence Bottom Sheet -->
+  <div class="wl-overlay no-print" id="upload-sheet-overlay" role="dialog" aria-modal="true" aria-labelledby="upload-sheet-title">
+    <div class="wl-sheet">
+      <div class="wl-sheet-handle" aria-hidden="true"></div>
+      <h2 id="upload-sheet-title" class="wl-h2">เลือกวิธีแนบหลักฐาน</h2>
+      <p class="wl-hint" style="margin:0;">รองรับรูปภาพและไฟล์ PDF ขนาดไม่เกิน 10 MB ต่อไฟล์</p>
+      <button type="button" class="wl-btn wl-btn-primary" id="btn-pick-camera">
+        <svg class="wl-icon" viewBox="0 0 24 24"><path d="M23 19a2 2 0 0 1-2 2H3a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h4l2-3h6l2 3h4a2 2 0 0 1 2 2z"/><circle cx="12" cy="13" r="4"/></svg>
+        <span>ถ่ายรูปด้วยกล้อง</span>
+      </button>
+      <button type="button" class="wl-btn wl-btn-secondary" id="btn-pick-library">
+        <svg class="wl-icon" viewBox="0 0 24 24"><path d="m21.44 11.05-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/></svg>
+        <span>เลือกจากคลังภาพ / ไฟล์ PDF</span>
+      </button>
+      <button type="button" class="wl-btn wl-btn-secondary" id="btn-close-upload-sheet">ยกเลิก</button>
+    </div>
+  </div>
+
+  <!-- Shared Modal Host (OTP Edit/Void, Send-Back Reason, A4 Letter Preview/Issue, Admin Forms) -->
+  <div class="wl-overlay no-print" id="modal-overlay" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="wl-sheet" id="modal-sheet">
+      <div style="display:flex; justify-content:space-between; align-items:flex-start; gap:12px;">
+        <div>
+          <h2 id="modal-title" class="wl-h2">รายละเอียด</h2>
+          <div class="wl-hint" id="modal-sub"></div>
+        </div>
+        <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-close-modal">ปิด</button>
+      </div>
+      <div id="modal-body" style="display:flex; flex-direction:column; gap:12px;"></div>
+    </div>
+  </div>
+
+  <!-- Toast Notification -->
+  <div class="wl-toast no-print" id="wl-toast" role="status" aria-live="polite"></div>
+
+  <!-- Vendored Libraries (Downloaded by maintainer into web/vendor/) -->
+  <script src="vendor/xlsx.full.min.js"></script>
+  <script src="vendor/html2canvas.min.js"></script>
+  <script src="vendor/jspdf.umd.min.js"></script>
+
+  <!-- App Modules -->
+  <script src="letter/letter.js"></script>
+  <script src="lib/format.js"></script>
+  <script src="lib/theme.js"></script>
+  <script src="lib/api.js"></script>
+  <script src="lib/excel.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
