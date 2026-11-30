@@ -1870,3 +1870,52 @@ body {
     padding: 0 !important;
   }
 }
+
+/* JT user picker (approvers) */
+.wl-userpick-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.wl-userpick-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 4px 4px 4px 12px;
+  border-radius: 999px;
+  background: var(--color-primary-soft);
+  color: var(--color-primary-ink);
+  font-size: var(--text-ui);
+}
+.wl-userpick-chip.is-unknown {
+  background: var(--color-danger-soft, #fde8e8);
+  color: var(--color-danger-ink, #9b1c1c);
+}
+.wl-userpick-chip button {
+  display: inline-flex;
+  border: 0;
+  background: transparent;
+  color: inherit;
+  padding: 4px;
+  border-radius: 999px;
+  cursor: pointer;
+}
+.wl-userpick-chip button:hover {
+  background: rgba(0, 0, 0, 0.08);
+}
+
+/* Multi-select checkbox mark */
+.wl-multi-box {
+  flex: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 6px;
+  border: 1.5px solid var(--border-hairline);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+.wl-select-option[aria-selected="true"] .wl-multi-box {
+  border-color: var(--color-primary-ink);
+}

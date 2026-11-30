@@ -50,9 +50,10 @@
       unitCode: '',
       employees: [],
       salaryCode: '',
-      ruleCode: '',
+      ruleCodes: [], // one incident can break several rules -> one deduction per rule
       files: [],
       opId: Api.makeUuid(),
+      ruleOpIds: {}, // rule code -> op_id, stable across retries of the same draft
     },
     weekly: {
       from: '',
@@ -442,6 +443,293 @@
     return inst;
   }
 
+  /** Dropdown that stays open and toggles several options. onChange(values[]) in option order. */
+  function mountMultiSelect(hostEl, config) {
+    var options = config.options || [];
+    var values = (config.values || []).slice();
+    var lbId = 'lb-' + config.id;
+    hostEl.innerHTML =
+      '<div class="wl-select" data-ps-id="' + F.escapeHtml(config.id) + '">' +
+      '<button type="button" class="wl-select-trigger" aria-haspopup="listbox" aria-expanded="false" aria-controls="' +
+      F.escapeHtml(lbId) + '"' + (config.labelId ? ' aria-labelledby="' + F.escapeHtml(config.labelId) + '"' : '') + '>' +
+      '<span class="wl-select-value"></span>' + SVG.chevron + '</button>' +
+      '<div id="' + F.escapeHtml(lbId) + '" class="wl-select-listbox" role="listbox" aria-multiselectable="true">' +
+      options
+        .map(function (opt, idx) {
+          return (
+            '<button type="button" class="wl-select-option" role="option" data-idx="' + idx + '" aria-selected="false">' +
+            '<div><span>' + F.escapeHtml(opt.label) + '</span>' +
+            (opt.desc ? '<span class="wl-select-opt-desc tabular">' + F.escapeHtml(opt.desc) + '</span>' : '') +
+            '</div><span class="wl-multi-box" aria-hidden="true"></span></button>'
+          );
+        })
+        .join('') +
+      '</div></div>';
+    var wrap = hostEl.querySelector('.wl-select');
+    var trigger = hostEl.querySelector('.wl-select-trigger');
+    var valueSpan = hostEl.querySelector('.wl-select-value');
+    var optButtons = Array.prototype.slice.call(hostEl.querySelectorAll('.wl-select-option'));
+    var activeIdx = 0;
+
+    function paint() {
+      values = options
+        .map(function (o) {
+          return String(o.value);
+        })
+        .filter(function (v) {
+          return values.indexOf(v) !== -1;
+        });
+      optButtons.forEach(function (b, i) {
+        var on = values.indexOf(String(options[i].value)) !== -1;
+        b.setAttribute('aria-selected', on ? 'true' : 'false');
+        b.querySelector('.wl-multi-box').innerHTML = on ? SVG.check : '';
+        b.classList.toggle('is-active', i === activeIdx && wrap.classList.contains('is-open'));
+      });
+      var one = values.length === 1 && options.find(function (o) {
+        return String(o.value) === values[0];
+      });
+      valueSpan.textContent = one
+        ? one.label
+        : values.length
+          ? values.join(' + ') + ' (' + values.length + ' หัวข้อ)'
+          : config.placeholder || 'เลือกรายการ...';
+    }
+    function toggle(idx) {
+      var v = String(options[idx].value);
+      var at = values.indexOf(v);
+      if (at === -1) values.push(v);
+      else values.splice(at, 1);
+      activeIdx = idx;
+      paint();
+      config.onChange(values.slice());
+    }
+    function open() {
+      closeAllSelects(config.id);
+      var rect = trigger.getBoundingClientRect();
+      var below = window.innerHeight - rect.bottom;
+      wrap.classList.toggle('is-upward', below < 250 && rect.top > below);
+      wrap.classList.add('is-open');
+      trigger.setAttribute('aria-expanded', 'true');
+      paint();
+    }
+    function close() {
+      wrap.classList.remove('is-open');
+      trigger.setAttribute('aria-expanded', 'false');
+      paint();
+    }
+    trigger.addEventListener('click', function () {
+      if (wrap.classList.contains('is-open')) close();
+      else open();
+    });
+    trigger.addEventListener('keydown', function (ev) {
+      var isOpen = wrap.classList.contains('is-open');
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (!isOpen) return open();
+        activeIdx = (activeIdx + (ev.key === 'ArrowDown' ? 1 : -1) + options.length) % options.length;
+        paint();
+        optButtons[activeIdx].scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter' || ev.key === ' ') {
+        ev.preventDefault();
+        if (!isOpen) open();
+        else toggle(activeIdx);
+      } else if (ev.key === 'Escape' && isOpen) {
+        ev.preventDefault();
+        close();
+      }
+    });
+    hostEl.querySelector('.wl-select-listbox').addEventListener('click', function (ev) {
+      var b = ev.target.closest('.wl-select-option');
+      if (b) toggle(Number(b.getAttribute('data-idx')));
+    });
+    psRegistry[config.id] = { close: close };
+    paint();
+    return {
+      getValue: function () {
+        return values.slice();
+      },
+    };
+  }
+
+  // ---------------------------------------------------------------------------
+  // JT user picker (approvers): pick from JT active users instead of typing usernames
+  // ---------------------------------------------------------------------------
+  var jtUsersPromise = null;
+  function loadJtUsers() {
+    if (!jtUsersPromise) {
+      jtUsersPromise = Api.callApi('user.options', {}).then(
+        function (res) {
+          return res.users || [];
+        },
+        function (err) {
+          jtUsersPromise = null; // retry next time the picker opens
+          throw err;
+        },
+      );
+    }
+    return jtUsersPromise;
+  }
+
+  /** Multi-select of JT usernames. Returns { getValue(): string[] }. */
+  function mountUserPicker(hostEl, config) {
+    var selected = (config.value || []).map(function (u) {
+      return String(u).trim().toLowerCase();
+    }).filter(Boolean);
+    var users = null; // null = still loading or failed
+    var loadError = '';
+
+    hostEl.innerHTML =
+      '<div class="wl-userpick">' +
+      '<div class="wl-userpick-chips"></div>' +
+      '<div class="wl-select">' +
+      '<input type="search" class="wl-input" autocomplete="off" placeholder="กำลังโหลดรายชื่อจาก Job Tracker..."' +
+      (config.labelId ? ' aria-labelledby="' + F.escapeHtml(config.labelId) + '"' : '') +
+      ' />' +
+      '<div class="wl-select-listbox" role="listbox"></div>' +
+      '</div>' +
+      '<div class="wl-hint wl-userpick-msg"></div>' +
+      '</div>';
+    var chipsEl = hostEl.querySelector('.wl-userpick-chips');
+    var wrap = hostEl.querySelector('.wl-select');
+    var input = wrap.querySelector('input');
+    var listbox = wrap.querySelector('.wl-select-listbox');
+    var msgEl = hostEl.querySelector('.wl-userpick-msg');
+    var matches = [];
+    var activeIdx = 0;
+
+    function byName(u) {
+      if (!users) return null;
+      for (var i = 0; i < users.length; i++) if (users[i].u.toLowerCase() === u) return users[i];
+      return null;
+    }
+
+    function renderChips() {
+      chipsEl.innerHTML = selected.length
+        ? selected
+            .map(function (u) {
+              var info = byName(u);
+              var unknown = users && !info;
+              return (
+                '<span class="wl-userpick-chip' + (unknown ? ' is-unknown' : '') + '"' +
+                (unknown ? ' title="ไม่พบชื่อผู้ใช้นี้ใน Job Tracker"' : '') + '>' +
+                F.escapeHtml(info && info.n ? info.n + ' (' + u + ')' : u) +
+                (unknown ? ' · ไม่พบใน JT' : '') +
+                '<button type="button" data-rm="' + F.escapeHtml(u) + '" aria-label="ลบ ' + F.escapeHtml(u) + '">' +
+                SVG.x +
+                '</button></span>'
+              );
+            })
+            .join('')
+        : '<span class="wl-hint">' + F.escapeHtml(config.emptyText || 'ยังไม่ได้เลือก') + '</span>';
+    }
+
+    function renderList() {
+      var words = input.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      matches = (users || []).filter(function (x) {
+        if (selected.indexOf(x.u.toLowerCase()) !== -1) return false;
+        var hay = (x.u + ' ' + x.n + ' ' + x.unit).toLowerCase();
+        return words.every(function (w) {
+          return hay.indexOf(w) !== -1;
+        });
+      }).slice(0, 50);
+      activeIdx = Math.min(activeIdx, Math.max(0, matches.length - 1));
+      listbox.innerHTML = matches.length
+        ? matches
+            .map(function (x, i) {
+              return (
+                '<button type="button" class="wl-select-option' + (i === activeIdx ? ' is-active' : '') +
+                '" role="option" data-i="' + i + '"><div><span>' + F.escapeHtml(x.n || x.u) +
+                '</span><span class="wl-select-opt-desc tabular">' + F.escapeHtml(x.u + (x.unit ? ' · ' + x.unit : '')) +
+                '</span></div></button>'
+              );
+            })
+            .join('')
+        : '<div class="wl-hint" style="padding:10px 12px;">ไม่พบรายชื่อที่ค้นหา</div>';
+    }
+
+    function add(u) {
+      if (u && selected.indexOf(u) === -1) selected.push(u);
+      input.value = '';
+      renderChips();
+      renderList();
+      input.focus();
+    }
+
+    function open() {
+      if (!users) return;
+      closeAllSelects(null);
+      wrap.classList.add('is-open');
+      renderList();
+    }
+
+    chipsEl.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-rm]');
+      if (!b) return;
+      selected = selected.filter(function (u) {
+        return u !== b.getAttribute('data-rm');
+      });
+      renderChips();
+      if (wrap.classList.contains('is-open')) renderList();
+    });
+    input.addEventListener('focus', open);
+    input.addEventListener('input', function () {
+      activeIdx = 0;
+      open();
+    });
+    input.addEventListener('keydown', function (ev) {
+      if (ev.key === 'ArrowDown' || ev.key === 'ArrowUp') {
+        ev.preventDefault();
+        if (!matches.length) return;
+        activeIdx = (activeIdx + (ev.key === 'ArrowDown' ? 1 : -1) + matches.length) % matches.length;
+        renderList();
+        var a = listbox.querySelector('.is-active');
+        if (a) a.scrollIntoView({ block: 'nearest' });
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        if (matches[activeIdx]) add(matches[activeIdx].u.toLowerCase());
+      } else if (ev.key === 'Escape') {
+        wrap.classList.remove('is-open');
+      }
+    });
+    listbox.addEventListener('mousedown', function (ev) {
+      ev.preventDefault(); // keep focus in the input
+    });
+    listbox.addEventListener('click', function (ev) {
+      var b = ev.target.closest('[data-i]');
+      if (b) add(matches[Number(b.getAttribute('data-i'))].u.toLowerCase());
+    });
+    var regId = 'up-' + Math.random().toString(36).slice(2, 8);
+    psRegistry[regId] = {
+      close: function () {
+        wrap.classList.remove('is-open');
+      },
+    };
+
+    renderChips();
+    loadJtUsers().then(
+      function (list) {
+        users = list;
+        input.placeholder = 'พิมพ์ชื่อ หรือ username เพื่อเพิ่ม...';
+        renderChips();
+      },
+      function (err) {
+        loadError = err.message || 'โหลดรายชื่อไม่สำเร็จ';
+        input.placeholder = 'โหลดรายชื่อไม่ได้';
+        input.disabled = true;
+        msgEl.textContent = loadError + ' (ปิดแล้วเปิดหน้าต่างนี้ใหม่เพื่อลองอีกครั้ง)';
+      },
+    );
+
+    return {
+      getValue: function () {
+        return selected.slice();
+      },
+      isReady: function () {
+        return users !== null;
+      },
+    };
+  }
+
   // ---------------------------------------------------------------------------
   // Modal & Drawer Helpers
   // ---------------------------------------------------------------------------
@@ -618,13 +906,11 @@
     }
 
     var rules = results[1] || [];
-    if (
-      !rules.some(function (r) {
-        return r.code === state.rec.ruleCode;
-      })
-    ) {
-      state.rec.ruleCode = rules[0] ? rules[0].code : '';
-    }
+    state.rec.ruleCodes = state.rec.ruleCodes.filter(function (c) {
+      return rules.some(function (r) {
+        return r.code === c;
+      });
+    });
 
     renderRecordFormPickers(rules, results[2] ? results[2].unit : findUnit(targetUnit));
     updateRecordImpact(rules, results[2] ? results[2].unit : findUnit(targetUnit));
@@ -1161,11 +1447,11 @@
       },
     });
 
-    mountPastelSelect($('ps-rec-rule'), {
+    mountMultiSelect($('ps-rec-rule'), {
       id: 'rec-rule',
       labelId: 'lbl-rec-rule',
-      value: state.rec.ruleCode,
-      placeholder: 'เลือกหัวข้อระเบียบ...',
+      values: state.rec.ruleCodes,
+      placeholder: 'เลือกหัวข้อระเบียบ (เลือกได้หลายข้อ)...',
       options: (rules || []).map(function (r) {
         return {
           value: r.code,
@@ -1173,8 +1459,8 @@
           desc: r.points + ' คะแนน' + (r.per_day ? ' / วัน (คำนวณตามจำนวนวัน)' : ' / ครั้ง'),
         };
       }),
-      onChange: function (val) {
-        state.rec.ruleCode = val;
+      onChange: function (vals) {
+        state.rec.ruleCodes = vals;
         $('wrap-rec-rule').classList.remove('has-error');
         updateRecordModeVisibility(rules);
         updateRecordImpact(rules, unitObj);
@@ -1188,7 +1474,7 @@
     var isEmg = state.rec.mode === 'emergency';
     var also = Boolean($('chk-rec-also').checked);
     var curRule = (rules || []).find(function (r) {
-      return r.code === state.rec.ruleCode;
+      return state.rec.ruleCodes.indexOf(r.code) !== -1 && r.per_day;
     });
 
     var segs = document.querySelectorAll('[data-rec-mode]');
@@ -1212,8 +1498,8 @@
     var emp = state.rec.employees.find(function (e) {
       return e.salary_code === state.rec.salaryCode;
     });
-    var rule = (rules || []).find(function (r) {
-      return r.code === state.rec.ruleCode;
+    var picked = (rules || []).filter(function (r) {
+      return state.rec.ruleCodes.indexOf(r.code) !== -1;
     });
     var days = Number($('inp-rec-days').value || 1);
     var isEmg = state.rec.mode === 'emergency';
@@ -1247,10 +1533,18 @@
       return;
     }
 
-    var pts = rule ? F.deductionPoints(rule, Math.max(1, Math.ceil(days))) : 0;
+    var pts = picked.reduce(function (sum, r) {
+      return sum + F.deductionPoints(r, Math.max(1, Math.ceil(days)));
+    }, 0);
     var before = Number(emp.deductedYear || 0);
     var after = before + pts;
-    $('impact-label').textContent = 'คะแนนที่ระบบคำนวณตามระเบียบ ' + (rule ? rule.code : '');
+    $('impact-label').textContent =
+      'คะแนนที่ระบบคำนวณตามระเบียบ ' +
+      picked
+        .map(function (r) {
+          return r.code;
+        })
+        .join(' + ');
     $('impact-pts').textContent = '-' + pts + ' คะแนน';
     $('impact-range').textContent = 'สะสมปี ' + (yr + 543) + ': ' + before + ' -> ' + after + ' คะแนน';
     $('impact-bar').style.width = Math.min(100, after) + '%';
@@ -1354,13 +1648,22 @@
       reasonField.classList.add('has-error');
       valid = false;
     }
+    var codes = state.rec.ruleCodes.slice();
+    if ((!isEmg || also) && !codes.length) {
+      $('wrap-rec-rule').classList.add('has-error');
+      valid = false;
+    }
     if (!valid) return;
 
     var submitBtn = $('btn-rec-submit');
     setBtnBusy(submitBtn, true, 'กำลังบันทึก...');
     try {
-      var ownerKind = isEmg ? 'EVENT' : 'DEDUCTION';
-      var ownerId = null;
+      var owners = []; // every created record gets the same evidence files
+      function ruleOpId(code) {
+        if (!state.rec.ruleOpIds[code]) state.rec.ruleOpIds[code] = Api.makeUuid();
+        return state.rec.ruleOpIds[code];
+      }
+      var dedCodes = isEmg ? (also ? codes.slice(1) : []) : codes;
 
       if (isEmg) {
         var payload = {
@@ -1370,39 +1673,44 @@
           cause: reason,
           op_id: state.rec.opId,
         };
-        if (also && state.rec.ruleCode) {
+        if (also && codes[0]) {
           payload.alsoDeduct = {
-            rule_code: state.rec.ruleCode,
+            rule_code: codes[0],
             days: Math.max(1, Math.ceil(days)),
             reason: reason,
           };
         }
         var evtRes = await Api.callApi('evt.create', payload);
-        ownerId = evtRes.event.id;
-      } else {
+        owners.push({ kind: 'EVENT', id: evtRes.event.id });
+      }
+      for (var c = 0; c < dedCodes.length; c++) {
         var dedRes = await Api.callApi('ded.create', {
           salary_code: state.rec.salaryCode,
           incident_date: incDate,
-          rule_code: state.rec.ruleCode,
+          rule_code: dedCodes[c],
           days: Math.max(1, Math.round(days)),
           reason: reason,
-          op_id: state.rec.opId,
+          op_id: ruleOpId(dedCodes[c]),
         });
-        ownerId = dedRes.deduction.id;
+        owners.push({ kind: 'DEDUCTION', id: dedRes.deduction.id });
       }
 
       // Upload attached evidence files to private Storage
-      for (var i = 0; i < state.rec.files.length; i++) {
-        await Api.uploadFile(ownerKind, ownerId, state.rec.files[i]);
+      for (var o = 0; o < owners.length; o++) {
+        for (var i = 0; i < state.rec.files.length; i++) {
+          await Api.uploadFile(owners[o].kind, owners[o].id, state.rec.files[i]);
+        }
       }
 
-      // Reset form draft + generate new op_id for next submission
+      // Reset form draft + generate new op_ids for next submission
       state.rec.opId = Api.makeUuid();
+      state.rec.ruleOpIds = {};
+      state.rec.ruleCodes = [];
       state.rec.files = [];
       $('inp-rec-reason').value = '';
       $('chk-rec-also').checked = false;
       renderRecordFileList();
-      showToast('บันทึกรายการเรียบร้อย');
+      showToast(owners.length > 1 ? 'บันทึกเรียบร้อย ' + owners.length + ' รายการ' : 'บันทึกรายการเรียบร้อย');
       await switchScreen('branch');
     } catch (err) {
       showToast(err.message || 'บันทึกรายการไม่สำเร็จ');
@@ -3286,14 +3594,8 @@
       'ตั้งค่าขั้นอนุมัติ: ' + unit.code,
       'มีผลเฉพาะรายการใหม่ที่บันทึกหลังจากนี้ (รายการที่ค้างอยู่ใช้ขั้นเดิม)',
       '<div class="wl-field"><span class="wl-label" id="m-lbl-wf">จำนวนขั้นอนุมัติ</span><div id="m-ps-wf"></div></div>' +
-        '<div class="wl-field" id="m-wf-s1-wrap"><label class="wl-label" for="m-wf-s1">ผู้อนุมัติขั้นที่ 1 (คั่นด้วยจุลภาค; ว่าง = ใช้ AP ประจำโซน)</label>' +
-        '<input id="m-wf-s1" class="wl-input" value="' +
-        F.escapeHtml(Array.isArray(unit.wf_step1) ? unit.wf_step1.join(', ') : '') +
-        '" placeholder="เช่น ap_north1, ap_north2" /></div>' +
-        '<div class="wl-field" id="m-wf-s2-wrap"><label class="wl-label" for="m-wf-s2">ผู้อนุมัติขั้นที่ 2 (จำเป็นสำหรับ 2 ขั้น)</label>' +
-        '<input id="m-wf-s2" class="wl-input" value="' +
-        F.escapeHtml(Array.isArray(unit.wf_step2) ? unit.wf_step2.join(', ') : '') +
-        '" placeholder="เช่น ops_lead, audit_lead" /></div>' +
+        '<div class="wl-field" id="m-wf-s1-wrap"><span class="wl-label" id="m-lbl-wf-s1">ผู้อนุมัติขั้นที่ 1 (ว่าง = ใช้ AP ประจำโซน)</span><div id="m-wf-s1"></div></div>' +
+        '<div class="wl-field" id="m-wf-s2-wrap"><span class="wl-label" id="m-lbl-wf-s2">ผู้อนุมัติขั้นที่ 2 (จำเป็นสำหรับ 2 ขั้น)</span><div id="m-wf-s2"></div></div>' +
         '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
         '<button type="button" class="wl-btn wl-btn-secondary" id="m-wf-cancel">ยกเลิก</button>' +
         '<button type="button" class="wl-btn wl-btn-primary" id="m-wf-save">บันทึกขั้นอนุมัติ</button></div>',
@@ -3318,6 +3620,12 @@
       },
     });
     syncVis(Number(unit.wf_steps || 0));
+    var up1 = mountUserPicker(body.querySelector('#m-wf-s1'), {
+      labelId: 'm-lbl-wf-s1',
+      value: unit.wf_step1 || [],
+      emptyText: 'ยังไม่ได้เลือก (ใช้ AP ประจำโซน)',
+    });
+    var up2 = mountUserPicker(body.querySelector('#m-wf-s2'), { labelId: 'm-lbl-wf-s2', value: unit.wf_step2 || [] });
 
     body.querySelector('#m-wf-cancel').addEventListener('click', closeModal);
     body.querySelector('#m-wf-save').addEventListener('click', async function () {
@@ -3325,10 +3633,10 @@
       setBtnBusy(btn, true, 'กำลังบันทึก...');
       try {
         var steps = Number(psWf.getValue());
-        var raw1 = body.querySelector('#m-wf-s1').value.trim();
-        var raw2 = body.querySelector('#m-wf-s2').value.trim();
-        var s1 = raw1 ? raw1.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : null;
-        var s2 = raw2 ? raw2.split(',').map(function (x) { return x.trim(); }).filter(Boolean) : null;
+        var v1 = up1.getValue();
+        var v2 = up2.getValue();
+        var s1 = v1.length ? v1 : null;
+        var s2 = v2.length ? v2 : null;
         await Api.callApi('unit.setWorkflow', {
           code: unit.code,
           wf_steps: steps,
@@ -3380,27 +3688,19 @@
   function openZoneApproversModal(zone) {
     var body = openModal(
       'กำหนดผู้อนุมัติโซน: ' + zone.name,
-      'ระบุชื่อผู้ใช้ Job Tracker คั่นด้วยจุลภาค (,)',
-      '<div class="wl-field"><label class="wl-label" for="m-za-users">รายชื่อ Username (AP)</label>' +
-        '<input id="m-za-users" class="wl-input" value="' +
-        F.escapeHtml((zone.approvers || []).join(', ')) +
-        '" placeholder="เช่น ap_user1, ap_user2" /></div>' +
+      'เลือกจากรายชื่อผู้ใช้ Job Tracker',
+      '<div class="wl-field"><span class="wl-label" id="m-lbl-za">ผู้อนุมัติประจำโซน (AP)</span><div id="m-za-users"></div></div>' +
         '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
         '<button type="button" class="wl-btn wl-btn-secondary" id="m-za-cancel">ยกเลิก</button>' +
         '<button type="button" class="wl-btn wl-btn-primary" id="m-za-save">บันทึก</button></div>',
     );
+    var upZ = mountUserPicker(body.querySelector('#m-za-users'), { labelId: 'm-lbl-za', value: zone.approvers || [] });
     body.querySelector('#m-za-cancel').addEventListener('click', closeModal);
     body.querySelector('#m-za-save').addEventListener('click', async function () {
       var btn = this;
       setBtnBusy(btn, true, 'กำลังบันทึก...');
       try {
-        var list = body
-          .querySelector('#m-za-users')
-          .value.split(',')
-          .map(function (s) {
-            return s.trim();
-          })
-          .filter(Boolean);
+        var list = upZ.getValue();
         await Api.callApi('zone.setApprovers', { zone_id: zone.id, usernames: list });
         closeModal();
         showToast('บันทึกรายชื่อผู้อนุมัติโซนเรียบร้อย');
