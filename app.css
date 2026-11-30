@@ -1031,6 +1031,19 @@ body {
   gap: 8px;
   cursor: pointer;
 }
+.wl-select-search {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  width: 100%;
+  margin-bottom: 6px;
+}
+.wl-select-nomatch {
+  padding: 10px 12px;
+}
+.wl-select-option[hidden] {
+  display: none;
+}
 .wl-select-option:hover,
 .wl-select-option.is-active {
   background: var(--surface-subtle);

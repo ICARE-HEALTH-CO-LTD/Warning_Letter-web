@@ -239,6 +239,10 @@
       '<div id="' +
       F.escapeHtml(lbId) +
       '" class="wl-select-listbox" role="listbox">' +
+      (config.searchable && options.length
+        ? '<input type="search" class="wl-input wl-select-search" placeholder="พิมพ์ค้นหาชื่อหรือรหัส..." aria-label="ค้นหา" autocomplete="off" />' +
+          '<div class="wl-hint wl-select-nomatch" hidden>ไม่พบรายการที่ค้นหา</div>'
+        : '') +
       optHtml +
       '</div>' +
       '</div>';
@@ -248,6 +252,8 @@
     var valueSpan = hostEl.querySelector('.wl-select-value');
     var listbox = hostEl.querySelector('.wl-select-listbox');
     var optButtons = Array.prototype.slice.call(hostEl.querySelectorAll('.wl-select-option'));
+    var searchEl = hostEl.querySelector('.wl-select-search');
+    var noMatchEl = hostEl.querySelector('.wl-select-nomatch');
     var activeIdx = Math.max(
       0,
       options.findIndex(function (o) {
@@ -257,9 +263,21 @@
     var typeBuf = '';
     var typeTimer = null;
 
-    function setActive(idx) {
-      if (!optButtons.length) return;
-      activeIdx = (idx + optButtons.length) % optButtons.length;
+    // dir: step direction used to skip options hidden by the search filter.
+    function setActive(idx, dir) {
+      var n = optButtons.length;
+      if (!n) return;
+      var step = dir || 1;
+      var found = -1;
+      for (var t = 0; t < n; t++) {
+        var c = (((idx + t * step) % n) + n) % n;
+        if (!optButtons[c].hidden) {
+          found = c;
+          break;
+        }
+      }
+      if (found === -1) return;
+      activeIdx = found;
       for (var k = 0; k < optButtons.length; k++) {
         optButtons[k].classList.toggle('is-active', k === activeIdx);
       }
@@ -276,7 +294,29 @@
       wrap.classList.toggle('is-upward', spaceBelow < 250 && rect.top > spaceBelow);
       wrap.classList.add('is-open');
       trigger.setAttribute('aria-expanded', 'true');
+      if (searchEl) {
+        searchEl.value = '';
+        applyFilter();
+        searchEl.focus();
+      }
       setActive(activeIdx);
+    }
+
+    // All typed words must appear in the option label or description (name, salary code, position).
+    function applyFilter() {
+      if (!searchEl) return;
+      var words = searchEl.value.toLowerCase().trim().split(/\s+/).filter(Boolean);
+      var shown = 0;
+      for (var k = 0; k < options.length; k++) {
+        var hay = (String(options[k].label || '') + ' ' + String(options[k].desc || '')).toLowerCase();
+        var ok = words.every(function (w) {
+          return hay.indexOf(w) !== -1;
+        });
+        optButtons[k].hidden = !ok;
+        if (ok) shown++;
+      }
+      noMatchEl.hidden = shown > 0;
+      if (shown) setActive(optButtons[activeIdx] && !optButtons[activeIdx].hidden ? activeIdx : 0);
     }
 
     function close() {
@@ -315,7 +355,7 @@
       } else if (ev.key === 'ArrowUp') {
         ev.preventDefault();
         if (!isOpen) open();
-        else setActive(activeIdx - 1);
+        else setActive(activeIdx - 1, -1);
       } else if (ev.key === 'Home') {
         ev.preventDefault();
         if (!isOpen) open();
@@ -323,7 +363,7 @@
       } else if (ev.key === 'End') {
         ev.preventDefault();
         if (!isOpen) open();
-        setActive(optButtons.length - 1);
+        setActive(optButtons.length - 1, -1);
       } else if (ev.key === 'Enter' || ev.key === ' ') {
         ev.preventDefault();
         if (!isOpen) open();
@@ -333,6 +373,12 @@
           ev.preventDefault();
           close();
         }
+      } else if (searchEl && ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
+        // Typing on the closed trigger starts a search with that character.
+        ev.preventDefault();
+        if (!isOpen) open();
+        searchEl.value += ev.key;
+        applyFilter();
       } else if (ev.key.length === 1 && !ev.ctrlKey && !ev.metaKey && !ev.altKey) {
         typeBuf += ev.key.toLowerCase();
         clearTimeout(typeTimer);
@@ -348,6 +394,29 @@
         }
       }
     });
+
+    if (searchEl) {
+      searchEl.addEventListener('input', applyFilter);
+      searchEl.addEventListener('keydown', function (ev) {
+        if (ev.key === 'ArrowDown') {
+          ev.preventDefault();
+          setActive(activeIdx + 1);
+        } else if (ev.key === 'ArrowUp') {
+          ev.preventDefault();
+          setActive(activeIdx - 1, -1);
+        } else if (ev.key === 'Enter') {
+          ev.preventDefault();
+          if (optButtons[activeIdx] && !optButtons[activeIdx].hidden) {
+            selectIndex(activeIdx, true);
+            trigger.focus();
+          }
+        } else if (ev.key === 'Escape' || ev.key === 'Tab') {
+          if (ev.key === 'Escape') ev.preventDefault();
+          close();
+          trigger.focus();
+        }
+      });
+    }
 
     listbox.addEventListener('click', function (ev) {
       var btn = ev.target.closest('.wl-select-option');
@@ -656,6 +725,7 @@
     if (showUnitPicker) {
       mountPastelSelect($('ps-active-unit'), {
         id: 'active-unit',
+        searchable: true,
         labelId: 'lbl-active-unit',
         value: state.activeUnit,
         options: activeUnits.map(function (u) {
@@ -1048,6 +1118,7 @@
     if (showRecUnit) {
       mountPastelSelect($('ps-rec-unit'), {
         id: 'rec-unit',
+        searchable: true,
         labelId: 'lbl-rec-unit',
         value: state.rec.unitCode,
         options: activeUnits.map(function (u) {
@@ -1068,6 +1139,7 @@
 
     mountPastelSelect($('ps-rec-emp'), {
       id: 'rec-emp',
+      searchable: true,
       labelId: 'lbl-rec-emp',
       value: state.rec.salaryCode,
       placeholder: 'เลือกพนักงาน...',
@@ -2919,6 +2991,7 @@
     });
     var psUnit = mountPastelSelect(body.querySelector('#m-ps-unit'), {
       id: 'm-emp-unit',
+      searchable: true,
       labelId: 'm-lbl-unit',
       value: curUnit,
       options: state.units.map(function (u) {
@@ -2977,6 +3050,7 @@
       });
     var psTo = mountPastelSelect(body.querySelector('#m-ps-to'), {
       id: 'm-move-to',
+      searchable: true,
       labelId: 'm-lbl-to',
       value: opts[0] ? opts[0].value : '',
       options: opts,
