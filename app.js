@@ -1258,6 +1258,9 @@
             '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-staff="' +
             F.escapeHtml(e.salary_code) +
             '">ดูประวัติ / OTP</button>' +
+            (canAccessAdmin(state.viewer) ? ' ' + '<button type="button" class="wl-btn wl-btn-danger-soft wl-btn-sm" data-resign-staff="' +
+            F.escapeHtml(e.salary_code) +
+            '">แจ้งลาออก</button>' : '') +
             '</div>' +
             '</div>'
           );
@@ -1337,6 +1340,9 @@
             '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-staff="' +
             F.escapeHtml(e.salary_code) +
             '">ดูประวัติ / แก้ไข OTP</button>' +
+            (canAccessAdmin(state.viewer) ? '<button type="button" class="wl-btn wl-btn-danger-soft wl-btn-sm" data-resign-staff="' +
+            F.escapeHtml(e.salary_code) +
+            '">แจ้งลาออก</button>' : '') +
             '</div>' +
             '</article>'
           );
@@ -1344,6 +1350,47 @@
         .join('');
       container.innerHTML = '<div class="wl-staff-grid">' + cardsHtml + '</div>';
     }
+  }
+
+  // Admin: mark an employee as resigned (inactive). Scores, history and queued letters stay.
+  function openResignModal(salaryCode) {
+    var emps = (state.branchDash && state.branchDash.employees) || [];
+    var e = emps.find(function (x) {
+      return x.salary_code === salaryCode;
+    });
+    var name = e ? e.name : salaryCode;
+    var body = openModal(
+      'แจ้งพนักงานลาออก',
+      name + ' · รหัส ' + salaryCode,
+      '<div class="wl-notice wl-notice-warning">พนักงานจะไม่แสดงในรายชื่อสาขาและบันทึกคะแนนเพิ่มไม่ได้ ' +
+        'คะแนนและประวัติเดิมยังเก็บไว้ครบ ใบเตือนที่ขึ้นคิวไว้ยังออกเลขเก็บเป็นประวัติได้</div>' +
+        '<div class="wl-field"><label class="wl-label" for="inp-resign-day">วันทำงานวันสุดท้าย</label>' +
+        '<input type="date" id="inp-resign-day" class="wl-input" value="' + F.bangkokTodayIso() + '" /></div>' +
+        '<div class="wl-field"><label class="wl-label" for="inp-resign-note">หมายเหตุ (ถ้ามี)</label>' +
+        '<textarea id="inp-resign-note" class="wl-textarea" maxlength="500"></textarea></div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px;">' +
+        '<button type="button" class="wl-btn wl-btn-secondary" id="btn-resign-cancel">ยกเลิก</button>' +
+        '<button type="button" class="wl-btn wl-btn-danger" id="btn-resign-ok">ยืนยันลาออก</button>' +
+        '</div>',
+    );
+    body.querySelector('#btn-resign-cancel').addEventListener('click', closeModal);
+    var ok = body.querySelector('#btn-resign-ok');
+    ok.addEventListener('click', async function () {
+      setBtnBusy(ok, true, 'กำลังบันทึก...');
+      try {
+        await Api.callApi('emp.resign', {
+          salary_code: salaryCode,
+          last_day: body.querySelector('#inp-resign-day').value || null,
+          note: body.querySelector('#inp-resign-note').value,
+        });
+        closeModal();
+        showToast('บันทึกพนักงานลาออกแล้ว: ' + name);
+        await refreshBranchDashboard();
+      } catch (err) {
+        showToast(err.message || 'บันทึกไม่สำเร็จ');
+        setBtnBusy(ok, false);
+      }
+    });
   }
 
   // Export year-end Excel file (นำส่ง <BBBB>)
@@ -3285,21 +3332,34 @@
       var printBtn = body.querySelector('#btn-let-print');
       if (printBtn) {
         printBtn.addEventListener('click', function () {
-          // Print only the letter: copy its pages to a top-level box; CSS hides everything else while printing.
+          // Print only the letter: its A4 pages go into an off-screen iframe that holds nothing else.
           Letter.fitLetterPages(stage);
-          var box = document.createElement('div');
-          box.id = 'wl-print-root';
-          box.innerHTML = stage.innerHTML;
-          document.body.appendChild(box);
-          document.body.classList.add('wl-print-letter');
-          var done = function () {
-            document.body.classList.remove('wl-print-letter');
-            if (box.parentNode) box.parentNode.removeChild(box);
-            window.removeEventListener('afterprint', done);
+          var old = document.getElementById('wl-print-frame');
+          if (old) old.parentNode.removeChild(old);
+          var cssLink = document.querySelector('link[href*="letter/letter.css"]');
+          var frame = document.createElement('iframe');
+          frame.id = 'wl-print-frame';
+          frame.setAttribute('aria-hidden', 'true');
+          frame.style.cssText = 'position:fixed;left:-10000px;top:0;width:210mm;height:297mm;border:0;';
+          frame.srcdoc =
+            '<!doctype html><html lang="th"><head><meta charset="utf-8" /><base href="' +
+            F.escapeHtml(document.baseURI) +
+            '" />' +
+            (cssLink ? '<link rel="stylesheet" href="' + F.escapeHtml(cssLink.href) + '" />' : '') +
+            '<style>@page{size:A4;margin:0}html,body{margin:0;padding:0;background:#fff}' +
+            '.wl-letter-doc{display:block;padding:0;margin:0}.wl-a4-page{margin:0;box-shadow:none}</style>' +
+            '</head><body>' +
+            stage.innerHTML +
+            '</body></html>';
+          frame.onload = function () {
+            var win = frame.contentWindow;
+            var fontsReady = win.document.fonts && win.document.fonts.ready ? win.document.fonts.ready : Promise.resolve();
+            fontsReady.then(function () {
+              win.focus();
+              win.print();
+            });
           };
-          window.addEventListener('afterprint', done);
-          window.print();
-          setTimeout(done, 1000); // afterprint is not fired everywhere; print() blocks until the dialog closes
+          document.body.appendChild(frame);
         });
       }
     }
@@ -3909,6 +3969,11 @@
         updateHeaderMeta();
         mountScopePickers();
         switchScreen('branch');
+        return;
+      }
+      var resignStaff = ev.target.closest('[data-resign-staff]');
+      if (resignStaff) {
+        openResignModal(resignStaff.getAttribute('data-resign-staff'));
         return;
       }
       var openStaff = ev.target.closest('[data-open-staff]');
