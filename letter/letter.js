@@ -371,9 +371,70 @@
     }
   }
 
+  /**
+   * paginateLetter only estimates line counts, so a page can end with lots of empty paper while the
+   * signatures sit alone on the next page. Once laid out, pull blocks (and single items) back onto the
+   * previous page while they still end above its footer. Safe to call more than once.
+   */
+  function fitLetterPages(rootEl) {
+    if (!rootEl || typeof rootEl.querySelectorAll !== 'function') return;
+    var pages = rootEl.querySelectorAll('.wl-a4-page');
+    if (pages.length < 2 || !pages[0].offsetHeight) return; // not laid out (hidden): keep the estimate
+    var GAP = 8; // px of air above the footer
+
+    function fits(page) {
+      var body = page.querySelector('.wl-letter-body');
+      var last = body.lastElementChild;
+      if (!last) return true;
+      var limit = page.querySelector('.wl-letter-footer').getBoundingClientRect().top - GAP;
+      return last.getBoundingClientRect().bottom <= limit;
+    }
+
+    for (var i = pages.length - 1; i >= 1; i--) {
+      var prev = pages[i - 1];
+      var prevBody = prev.querySelector('.wl-letter-body');
+      var body = pages[i].querySelector('.wl-letter-body');
+      while (body.firstElementChild) {
+        var block = body.firstElementChild;
+        if (block.classList.contains('wl-letter-items')) {
+          // items move one by one into the previous page's item list
+          var target = prevBody.lastElementChild;
+          if (!target || !target.classList.contains('wl-letter-items')) break;
+          var moved = false;
+          while (block.firstElementChild) {
+            var item = block.firstElementChild;
+            target.appendChild(item);
+            if (!fits(prev)) {
+              block.insertBefore(item, block.firstElementChild);
+              break;
+            }
+            moved = true;
+          }
+          if (block.firstElementChild) break;
+          body.removeChild(block);
+          if (!moved) break;
+          continue;
+        }
+        prevBody.appendChild(block);
+        if (!fits(prev)) {
+          body.insertBefore(block, body.firstElementChild);
+          break;
+        }
+      }
+      if (!body.firstElementChild) pages[i].parentNode.removeChild(pages[i]);
+    }
+  }
+
   function mountLetter(container, data, opts) {
     container.innerHTML = renderLetter(data, opts);
     attachAssetFallbacks(container);
+    fitLetterPages(container);
+    var fonts = globalScope.document && globalScope.document.fonts;
+    if (fonts && fonts.ready) {
+      fonts.ready.then(function () {
+        fitLetterPages(container);
+      });
+    }
   }
 
   /**
@@ -399,6 +460,8 @@
     if (globalScope.document && globalScope.document.fonts && globalScope.document.fonts.ready) {
       await globalScope.document.fonts.ready;
     }
+    fitLetterPages(rootEl);
+    pages = rootEl.querySelectorAll('.wl-a4-page');
 
     var pdf = new jsPDFCtor({ orientation: 'portrait', unit: 'mm', format: 'a4' });
     for (var i = 0; i < pages.length; i++) {
@@ -427,6 +490,7 @@
     attachAssetFallbacks: attachAssetFallbacks,
     mountLetter: mountLetter,
     buildLetterPdf: buildLetterPdf,
+    fitLetterPages: fitLetterPages,
   };
 
   if (typeof module !== 'undefined' && module.exports) {
