@@ -23,6 +23,39 @@
     spinner: '<svg class="wl-icon wl-icon-sm wl-spinning" viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-6.219-8.56"/></svg>',
   };
 
+  var MSG_TOPICS = [
+    {
+      code: 'EMP_WRONG',
+      label: 'ข้อมูลพนักงานไม่ถูกต้อง',
+      hint: 'ตัวอย่าง: ชื่อ-นามสกุลที่ถูกต้องคือ ... หรือตำแหน่งจริงคือ ...',
+    },
+    {
+      code: 'EMP_RESIGNED',
+      label: 'พนักงานลาออกแล้ว',
+      hint: 'ตัวอย่าง: ลาออกวันที่ ... ทำงานวันสุดท้าย ...',
+    },
+    {
+      code: 'EMP_NEW',
+      label: 'เพิ่มพนักงานใหม่',
+      hint: 'ตัวอย่าง: เริ่มงานวันที่ ... ตำแหน่ง ... ประเภทพนักงาน ...',
+    },
+    {
+      code: 'OTHER',
+      label: 'เรื่องอื่น ๆ',
+      hint: 'ตัวอย่าง: ระบุรายละเอียดที่ต้องการให้แอดมินตรวจสอบ',
+    },
+  ];
+  var MSG_TOPIC_MAP = {};
+  MSG_TOPICS.forEach(function (t) {
+    MSG_TOPIC_MAP[t.code] = t;
+  });
+  var MSG_STATUS_META = {
+    OPEN: { label: 'ยังไม่ตอบ', cls: 'wl-badge-warning' },
+    ANSWERED: { label: 'ตอบแล้ว', cls: 'wl-badge-success' },
+    CLOSED: { label: 'ปิดแล้ว', cls: '' },
+  };
+  var MSG_SALARY_RE = /^\d{6,10}$/;
+
   var state = {
     viewer: null,
     shell: 'a',
@@ -42,10 +75,32 @@
     rosterAll: [],
     exportStatus: null,
     logs: [],
+    msgUnread: 0,
+    adminMsgFilter: 'OPEN',
+    adminMessages: [],
     staffFilter: 'all',
     apprFilter: 'all',
     selectedApprIds: new Set(),
     issuedFilter: { q: '', kind: 'new' },
+    chat: {
+      open: false,
+      view: 'list', // 'list' | 'thread' | 'bot'
+      threads: [],
+      activeThreadId: null,
+      activeThread: null,
+      activePosts: [],
+      bot: {
+        step: 1,
+        topic: '',
+        salary_code: '',
+        emp_name: '',
+        body: '',
+        matchedEmpText: '',
+        submittedThreadId: null,
+        error: '',
+        opId: Api.makeUuid(),
+      },
+    },
     rec: {
       mode: 'deduction',
       unitCode: '',
@@ -74,6 +129,20 @@
   var psRegistry = {};
   var desktopMql = window.matchMedia ? window.matchMedia('(min-width: 1024px)') : null;
   var toastTimer = null;
+  var msgPollTimer = null;
+
+  function escapeMultiline(text) {
+    return F.escapeHtml(text).replace(/\r?\n/g, '<br/>');
+  }
+
+  function msgTopicLabel(code) {
+    return MSG_TOPIC_MAP[code] ? MSG_TOPIC_MAP[code].label : String(code || '-');
+  }
+
+  function msgStatusBadge(status) {
+    var m = MSG_STATUS_META[status] || { label: String(status || '-'), cls: '' };
+    return '<span class="wl-badge ' + m.cls + '">' + F.escapeHtml(m.label) + '</span>';
+  }
 
   function $(id) {
     return document.getElementById(id);
@@ -825,14 +894,40 @@
       Api.callApi('dash.admin', { score_year: state.scoreYear }),
       Api.callApi('letter.queue', {}),
       Api.callApi('letter.list', { score_year: state.scoreYear }),
+      Api.callApi('msg.unread', {}).catch(function () {
+        return null;
+      }),
     ]);
     state.adminDash = results[0];
     state.letterQueue = results[1];
     state.issuedLetters = (results[2].items || []).filter(function (l) {
       return l.status === 'ISSUED' || l.status === 'SIGNED_UPLOADED';
     });
+    if (results[3] && typeof results[3].count === 'number') {
+      state.msgUnread = results[3].count;
+    }
     renderAdminScreen();
     updateNavBadges();
+  }
+
+  async function refreshMsgUnread() {
+    if (!state.viewer) return;
+    try {
+      var res = await Api.callApi('msg.unread', {});
+      state.msgUnread = Number(res.count || 0);
+      updateNavBadges();
+    } catch (_err) {
+      // ignore background poll errors
+    }
+  }
+
+  function startMsgUnreadPolling() {
+    if (msgPollTimer) clearInterval(msgPollTimer);
+    msgPollTimer = setInterval(function () {
+      if (state.viewer && document.visibilityState === 'visible') {
+        refreshMsgUnread();
+      }
+    }, 60000);
   }
 
   async function refreshWeeklyMessage() {
@@ -942,9 +1037,11 @@
     var apprCount = state.zoneDash && Array.isArray(state.zoneDash.approvalQueue)
       ? state.zoneDash.approvalQueue.length
       : 0;
-    var adminCount = state.letterQueue && Array.isArray(state.letterQueue.items)
+    var queueCount = state.letterQueue && Array.isArray(state.letterQueue.items)
       ? state.letterQueue.items.length
       : 0;
+    var msgUnread = Number(state.msgUnread || 0);
+    var adminCount = queueCount + msgUnread;
     var weekMissing = Boolean(state.branchDash && !state.branchDash.weeklyCheck);
 
     $('side-appr-count').textContent = String(apprCount);
@@ -956,6 +1053,18 @@
     $('tab-admin-count').textContent = String(adminCount);
     $('dock-admin-count').textContent = String(adminCount);
     $('dock-admin-count').hidden = adminCount === 0;
+
+    var admMsgBadge = $('adm-msg-tab-badge');
+    if (admMsgBadge) {
+      admMsgBadge.textContent = String(msgUnread);
+      admMsgBadge.hidden = msgUnread === 0;
+    }
+
+    var fabBadge = $('wl-chat-fab-badge');
+    if (fabBadge) {
+      fabBadge.textContent = String(msgUnread);
+      fabBadge.hidden = msgUnread === 0;
+    }
 
     $('side-week-badge').hidden = !weekMissing;
   }
@@ -1029,6 +1138,9 @@
           refreshBranchDashboard().catch(function (e) {
             showToast(e.message);
           });
+          if (state.chat.open && state.chat.view === 'list') {
+            loadBranchThreads();
+          }
         },
       });
     }
@@ -2608,7 +2720,7 @@
                   '<div class="wl-table-row" data-issued-row data-carried="' +
                   (it.memo_no === CARRIED_MEMO ? '1' : '0') +
                   '" data-status="' +
-                  F.escapeHtml(it.status) +
+                  F.escapeHtml(extra.no_signature ? 'NO_SIGNATURE' : it.status) +
                   '" data-q="' +
                   F.escapeHtml(
                     [it.employee_name, it.salary_code, it.memo_no, it.unit_code, it.unit_name, it.subject].join(' ').toLowerCase(),
@@ -2625,7 +2737,9 @@
                   (it.status === 'SIGNED_UPLOADED' ? 'wl-badge-success' : 'wl-badge-warning') +
                   '">' +
                   F.escapeHtml(F.STATUS_LABELS[it.status] || it.status) +
-                  '</span></div>' +
+                  '</span>' +
+                  (extra.no_signature ? ' <span class="wl-badge">ลาออก ไม่ต้องเซ็น</span>' : '') +
+                  '</div>' +
                   '<div class="wl-hint tabular">' +
                   F.escapeHtml(it.subject) +
                   (it.issued_at ? ' · ' + F.formatThaiDate(String(it.issued_at).slice(0, 10)) : '') +
@@ -2643,6 +2757,11 @@
                     ? '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-file-id="' +
                       extra.signed_file_id +
                       '">ฉบับเซ็น</button>'
+                    : '') +
+                  (it.status === 'ISSUED' && !extra.no_signature && it.memo_no !== CARRIED_MEMO
+                    ? '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-nosign-step="' +
+                      it.id +
+                      '">ลาออกแล้ว ไม่ต้องเซ็น</button>'
                     : '') +
                   '<button type="button" class="wl-btn wl-btn-danger-soft wl-btn-sm" data-void-letter="' +
                   it.id +
@@ -2711,6 +2830,11 @@
       return;
     }
 
+    if (tab === 'messages') {
+      await loadAdminMessages(host);
+      return;
+    }
+
     if (tab === 'roster') {
       host.innerHTML = '<div class="wl-glass wl-empty-state">กำลังโหลดรายชื่อพนักงาน...</div>';
       var empRes = await Api.callApi('emp.list', {});
@@ -2757,6 +2881,854 @@
       var logRes = await Api.callApi('log.list', { limit: 100 });
       state.logs = logRes.items || [];
       renderLogPanel(host);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Admin Tab: Messages from Branches (ข้อความจากสาขา)
+  // ---------------------------------------------------------------------------
+  var ADMIN_MSG_FILTERS = [
+    { key: 'OPEN', label: 'ยังไม่ตอบ' },
+    { key: 'ANSWERED', label: 'ตอบแล้ว' },
+    { key: 'CLOSED', label: 'ปิดแล้ว' },
+    { key: 'ALL', label: 'ทั้งหมด' },
+  ];
+
+  async function loadAdminMessages(host) {
+    var target = host || $('admin-panel-host');
+    if (!target) return;
+    target.innerHTML = '<div class="wl-glass wl-empty-state">กำลังโหลดข้อความจากสาขา...</div>';
+    try {
+      var payload = state.adminMsgFilter === 'ALL' ? {} : { status: state.adminMsgFilter };
+      var res = await Api.callApi('msg.list', payload);
+      state.adminMessages = res.items || [];
+      renderAdminMessagesPanel(target);
+    } catch (err) {
+      target.innerHTML =
+        '<div class="wl-glass wl-empty-state"><div class="wl-notice wl-notice-danger">' +
+        F.escapeHtml(err.message || 'โหลดข้อความจากสาขาไม่สำเร็จ') +
+        '</div></div>';
+    }
+  }
+
+  function renderAdminMessagesPanel(host) {
+    var list = state.adminMessages || [];
+    var pillsHtml = ADMIN_MSG_FILTERS.map(function (f) {
+      return (
+        '<button type="button" class="wl-pill" data-adm-msg-filter="' +
+        f.key +
+        '" aria-pressed="' +
+        (state.adminMsgFilter === f.key ? 'true' : 'false') +
+        '">' +
+        F.escapeHtml(f.label) +
+        '</button>'
+      );
+    }).join('');
+
+    var rowsHtml = list.length
+      ? '<div class="wl-table-head" aria-hidden="true">' +
+        '<span>เรื่อง / สาขา / หัวข้อ</span>' +
+        '<span>พนักงาน (รหัส + ชื่อ)</span>' +
+        '<span>สถานะ / เวลารายการล่าสุด</span>' +
+        '<span>ดำเนินการ</span>' +
+        '</div>' +
+        list
+          .map(function (t) {
+            return (
+              '<div class="wl-table-row">' +
+              '<div>' +
+              '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
+              (t.unread ? '<span class="wl-msg-unread-dot" aria-label="ยังไม่อ่าน"></span>' : '') +
+              '<strong class="tabular">#' +
+              F.escapeHtml(t.id) +
+              '</strong>' +
+              '<span class="wl-badge wl-badge-primary">' +
+              F.escapeHtml(t.unit_code) +
+              '</span>' +
+              '<span>' +
+              F.escapeHtml(msgTopicLabel(t.topic)) +
+              '</span>' +
+              '</div>' +
+              '</div>' +
+              '<div>' +
+              '<div class="tabular"><strong>' +
+              F.escapeHtml(t.salary_code) +
+              '</strong> · ' +
+              F.escapeHtml(t.emp_name) +
+              '</div>' +
+              '<div class="wl-hint">ผู้แจ้ง: ' +
+              F.escapeHtml(t.created_by) +
+              '</div>' +
+              '</div>' +
+              '<div style="display:flex; flex-direction:column; gap:4px; align-items:flex-start;">' +
+              msgStatusBadge(t.status) +
+              '<span class="wl-hint tabular">' +
+              F.formatThaiDateTime(t.last_msg_at) +
+              '</span>' +
+              '</div>' +
+              '<div>' +
+              '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-adm-msg-open="' +
+              t.id +
+              '">เปิดดู / ตอบกลับ</button>' +
+              '</div>' +
+              '</div>'
+            );
+          })
+          .join('')
+      : '<div class="wl-empty-state">ไม่มีข้อความจากสาขาในหมวดนี้</div>';
+
+    host.innerHTML =
+      '<div class="wl-glass wl-table-card">' +
+      '<div class="wl-table-toolbar">' +
+      '<h2 class="wl-h2">ข้อความจากสาขา (' +
+      list.length +
+      ')</h2>' +
+      '<div class="wl-pills" id="adm-msg-filter-pills" role="group" aria-label="กรองสถานะข้อความ" style="margin-bottom:0;">' +
+      pillsHtml +
+      '</div>' +
+      '</div>' +
+      rowsHtml +
+      '</div>';
+
+    var pillsWrap = host.querySelector('#adm-msg-filter-pills');
+    if (pillsWrap) {
+      pillsWrap.addEventListener('click', function (ev) {
+        var btn = ev.target.closest('[data-adm-msg-filter]');
+        if (!btn) return;
+        state.adminMsgFilter = btn.getAttribute('data-adm-msg-filter');
+        loadAdminMessages(host);
+      });
+    }
+  }
+
+  async function openAdminMsgModal(threadId) {
+    var body = openModal(
+      'ข้อความจากสาขา #' + threadId,
+      'กำลังโหลดบทสนทนา...',
+      '<div class="wl-hint">กำลังโหลดข้อมูล...</div>',
+      { wide: true },
+    );
+
+    try {
+      var res = await Api.callApi('msg.get', { thread_id: Number(threadId) });
+      var t = res.thread;
+      var posts = res.posts || [];
+      var emp = res.employee || null;
+
+      // Refresh unread badge & clear unread dot in cached admin list
+      state.adminMessages.forEach(function (item) {
+        if (Number(item.id) === Number(t.id)) item.unread = false;
+      });
+      if (state.adminTab === 'messages') {
+        renderAdminMessagesPanel($('admin-panel-host'));
+      }
+      refreshMsgUnread();
+
+      $('modal-title').textContent = 'เรื่อง #' + t.id + ' · ' + t.unit_code + ' · ' + msgTopicLabel(t.topic);
+      $('modal-sub').textContent = 'รหัส ' + t.salary_code + ' · ' + t.emp_name;
+
+      var resignShortcutHtml = '';
+      if (t.topic === 'EMP_RESIGNED' && emp) {
+        var empFullName = [emp.title, emp.first_name, emp.last_name].filter(Boolean).join(' ');
+        if (emp.active !== false) {
+          resignShortcutHtml =
+            '<div class="wl-notice wl-notice-warning" style="justify-content:space-between; align-items:center; flex-wrap:wrap;">' +
+            '<div><strong>พบพนักงานในระบบ:</strong> ' +
+            F.escapeHtml(empFullName) +
+            ' (' +
+            F.escapeHtml(emp.salary_code) +
+            ' · ' +
+            F.escapeHtml(emp.unit_code) +
+            ') กดปุ่มลัดเพื่อปรับสถานะลาออกและตอบกลับสาขาอัตโนมัติ</div>' +
+            '<button type="button" class="wl-btn wl-btn-danger wl-btn-sm" id="btn-adm-msg-resign">แจ้งลาออกในระบบ</button>' +
+            '</div>';
+        } else {
+          resignShortcutHtml =
+            '<div class="wl-notice">พนักงานรหัส ' +
+            F.escapeHtml(emp.salary_code) +
+            ' (' +
+            F.escapeHtml(empFullName) +
+            ') ถูกปรับสถานะลาออกในระบบแล้ว</div>';
+        }
+      }
+
+      var streamHtml = posts
+        .map(function (p) {
+          var isRight = p.side === 'ADMIN';
+          var sideLabel = isRight ? 'แอดมิน' : 'สาขา ' + t.unit_code;
+          return (
+            '<div class="wl-chat-row ' +
+            (isRight ? 'is-right' : 'is-left') +
+            '">' +
+            '<div class="wl-chat-bubble">' +
+            escapeMultiline(p.body) +
+            '</div>' +
+            '<div class="wl-chat-meta tabular">' +
+            F.escapeHtml(sideLabel) +
+            ' · ' +
+            F.escapeHtml(p.author_name || p.author) +
+            ' · ' +
+            F.formatThaiDateTime(p.created_at) +
+            '</div>' +
+            '</div>'
+          );
+        })
+        .join('');
+
+      body.innerHTML =
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; align-items:center;">' +
+        '<span class="wl-badge wl-badge-primary">' +
+        F.escapeHtml(t.unit_code) +
+        '</span>' +
+        '<span class="wl-badge">' +
+        F.escapeHtml(msgTopicLabel(t.topic)) +
+        '</span>' +
+        msgStatusBadge(t.status) +
+        '<span class="wl-hint tabular">สร้างเมื่อ ' +
+        F.formatThaiDateTime(t.created_at) +
+        '</span>' +
+        '</div>' +
+        resignShortcutHtml +
+        '<div class="wl-adm-msg-stream"><div class="wl-chat-stream" id="adm-msg-stream">' +
+        streamHtml +
+        '</div></div>' +
+        '<div class="wl-field">' +
+        '<label class="wl-label" for="inp-adm-msg-reply">ตอบกลับสาขา</label>' +
+        '<textarea id="inp-adm-msg-reply" class="wl-textarea" maxlength="2000" placeholder="พิมพ์ข้อความตอบกลับสาขา..."></textarea>' +
+        '</div>' +
+        '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+        (t.status !== 'CLOSED'
+          ? '<button type="button" class="wl-btn wl-btn-secondary" id="btn-adm-msg-close">ปิดเรื่อง</button>'
+          : '<span class="wl-hint">เรื่องนี้ปิดแล้ว (สาขาสามารถตอบต่อเพื่อเปิดใหม่ได้)</span>') +
+        '<button type="button" class="wl-btn wl-btn-primary" id="btn-adm-msg-send">ส่งคำตอบ</button>' +
+        '</div>';
+
+      var streamBox = body.querySelector('.wl-adm-msg-stream');
+      if (streamBox) streamBox.scrollTop = streamBox.scrollHeight;
+
+      var resignBtn = body.querySelector('#btn-adm-msg-resign');
+      if (resignBtn) {
+        resignBtn.addEventListener('click', async function () {
+          setBtnBusy(resignBtn, true, 'กำลังบันทึก...');
+          try {
+            await Api.callApi('emp.resign', {
+              salary_code: t.salary_code,
+              note: 'แจ้งจากข้อความสาขา #' + t.id,
+            });
+            await Api.callApi('msg.reply', {
+              thread_id: Number(t.id),
+              body: 'ปรับสถานะพนักงานเป็นลาออกในระบบแล้ว',
+            });
+            showToast('ปรับสถานะพนักงานเป็นลาออกและตอบกลับสาขาแล้ว');
+            if (state.adminTab === 'messages') await loadAdminMessages($('admin-panel-host'));
+            await openAdminMsgModal(t.id);
+          } catch (err) {
+            showToast(err.message || 'แจ้งลาออกไม่สำเร็จ');
+            setBtnBusy(resignBtn, false);
+          }
+        });
+      }
+
+      var sendBtn = body.querySelector('#btn-adm-msg-send');
+      if (sendBtn) {
+        sendBtn.addEventListener('click', async function () {
+          var inp = body.querySelector('#inp-adm-msg-reply');
+          var text = inp.value.trim();
+          if (!text) {
+            showToast('กรุณาพิมพ์ข้อความตอบกลับ');
+            inp.focus();
+            return;
+          }
+          setBtnBusy(sendBtn, true, 'กำลังส่งคำตอบ...');
+          try {
+            var replyRes = await Api.callApi('msg.reply', {
+              thread_id: Number(t.id),
+              body: text,
+            });
+            showToast(
+              replyRes.notified === false
+                ? 'ส่งคำตอบแล้ว (ไม่สามารถส่งแจ้งเตือน LINE ได้)'
+                : 'ส่งคำตอบถึงสาขาเรียบร้อย',
+            );
+            if (state.adminTab === 'messages') await loadAdminMessages($('admin-panel-host'));
+            await openAdminMsgModal(t.id);
+          } catch (err) {
+            showToast(err.message || 'ส่งคำตอบไม่สำเร็จ');
+            setBtnBusy(sendBtn, false);
+          }
+        });
+      }
+
+      var closeBtn = body.querySelector('#btn-adm-msg-close');
+      if (closeBtn) {
+        closeBtn.addEventListener('click', async function () {
+          setBtnBusy(closeBtn, true, 'กำลังปิดเรื่อง...');
+          try {
+            await Api.callApi('msg.close', { thread_id: Number(t.id) });
+            showToast('ปิดเรื่อง #' + t.id + ' เรียบร้อย');
+            closeModal();
+            if (state.adminTab === 'messages') await loadAdminMessages($('admin-panel-host'));
+            await refreshMsgUnread();
+          } catch (err) {
+            showToast(err.message || 'ปิดเรื่องไม่สำเร็จ');
+            setBtnBusy(closeBtn, false);
+          }
+        });
+      }
+    } catch (err) {
+      body.innerHTML = '<div class="wl-notice wl-notice-danger">' + F.escapeHtml(err.message || 'โหลดไม่สำเร็จ') + '</div>';
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Branch-to-Admin Floating Chat Widget (Non-ADMIN only)
+  // ---------------------------------------------------------------------------
+  function openChatPanel() {
+    if (!state.viewer || canAccessAdmin(state.viewer)) return;
+    state.chat.open = true;
+    $('wl-chat-panel').hidden = false;
+    $('wl-chat-fab').setAttribute('aria-expanded', 'true');
+    if (state.chat.view === 'list') {
+      loadBranchThreads();
+    } else {
+      renderChatPanel();
+    }
+  }
+
+  function closeChatPanel() {
+    state.chat.open = false;
+    var panel = $('wl-chat-panel');
+    var fab = $('wl-chat-fab');
+    if (panel) panel.hidden = true;
+    if (fab) fab.setAttribute('aria-expanded', 'false');
+  }
+
+  function toggleChatPanel() {
+    if (state.chat.open) closeChatPanel();
+    else openChatPanel();
+  }
+
+  async function loadBranchThreads() {
+    if (!state.viewer || canAccessAdmin(state.viewer)) return;
+    state.chat.view = 'list';
+    $('wl-chat-title').textContent = 'แจ้งแอดมิน';
+    $('wl-chat-sub').textContent = 'เรื่องของฉัน · ' + (state.activeUnit || '-');
+    $('btn-chat-back').hidden = true;
+    $('wl-chat-foot').hidden = true;
+    $('wl-chat-body').innerHTML = '<div class="wl-empty-state">กำลังโหลดรายการเรื่องแจ้ง...</div>';
+    try {
+      var res = await Api.callApi('msg.list', { unit_code: state.activeUnit });
+      state.chat.threads = res.items || [];
+      renderChatList();
+    } catch (err) {
+      $('wl-chat-body').innerHTML =
+        '<div class="wl-notice wl-notice-danger">' + F.escapeHtml(err.message || 'โหลดรายการไม่สำเร็จ') + '</div>';
+    }
+  }
+
+  async function openBranchThread(threadId) {
+    state.chat.view = 'thread';
+    state.chat.activeThreadId = Number(threadId);
+    $('wl-chat-title').textContent = 'เรื่อง #' + threadId;
+    $('wl-chat-sub').textContent = 'กำลังโหลดบทสนทนา...';
+    $('btn-chat-back').hidden = false;
+    $('wl-chat-foot').hidden = true;
+    $('wl-chat-body').innerHTML = '<div class="wl-empty-state">กำลังโหลดบทสนทนา...</div>';
+    try {
+      var res = await Api.callApi('msg.get', { thread_id: Number(threadId) });
+      state.chat.activeThread = res.thread;
+      state.chat.activePosts = res.posts || [];
+      renderChatThread();
+      refreshMsgUnread();
+    } catch (err) {
+      $('wl-chat-body').innerHTML =
+        '<div class="wl-notice wl-notice-danger">' + F.escapeHtml(err.message || 'โหลดบทสนทนาไม่สำเร็จ') + '</div>';
+    }
+  }
+
+  function startChatBot(keepDraft) {
+    var b = state.chat.bot;
+    state.chat.view = 'bot';
+    if (!keepDraft) {
+      b.topic = '';
+      b.salary_code = '';
+      b.emp_name = '';
+      b.body = '';
+      b.matchedEmpText = '';
+      b.submittedThreadId = null;
+      b.opId = Api.makeUuid();
+    }
+    b.step = 1;
+    b.error = '';
+    renderChatPanel();
+  }
+
+  function renderChatPanel() {
+    if (state.chat.view === 'list') {
+      renderChatList();
+    } else if (state.chat.view === 'thread') {
+      renderChatThread();
+    } else {
+      renderChatBot();
+    }
+  }
+
+  function renderChatList() {
+    $('wl-chat-title').textContent = 'แจ้งแอดมิน';
+    $('wl-chat-sub').textContent = 'เรื่องของฉัน · ' + (state.activeUnit || '-');
+    $('btn-chat-back').hidden = true;
+    $('wl-chat-foot').hidden = true;
+
+    var list = state.chat.threads || [];
+    var itemsHtml = list.length
+      ? list
+          .map(function (t) {
+            return (
+              '<button type="button" class="wl-chat-thread-card" data-chat-open-thread="' +
+              t.id +
+              '">' +
+              '<div class="wl-chat-thread-top">' +
+              '<div style="display:flex; align-items:center; gap:6px; min-width:0;">' +
+              (t.unread ? '<span class="wl-msg-unread-dot" aria-label="มีข้อความใหม่"></span>' : '') +
+              '<strong class="tabular">#' +
+              F.escapeHtml(t.id) +
+              '</strong>' +
+              '<span style="font-weight:600; overflow:hidden; text-overflow:ellipsis; white-space:nowrap;">' +
+              F.escapeHtml(msgTopicLabel(t.topic)) +
+              '</span>' +
+              '</div>' +
+              msgStatusBadge(t.status) +
+              '</div>' +
+              '<div class="wl-hint tabular">' +
+              F.escapeHtml(t.salary_code) +
+              ' · ' +
+              F.escapeHtml(t.emp_name) +
+              '</div>' +
+              '<div class="wl-hint tabular">อัปเดตล่าสุด ' +
+              F.formatThaiDateTime(t.last_msg_at) +
+              '</div>' +
+              '</button>'
+            );
+          })
+          .join('')
+      : '<div class="wl-empty-state"><div>ยังไม่มีประวัติเรื่องแจ้งของหน่วยนี้</div><div class="wl-hint">กด "แจ้งเรื่องใหม่" เพื่อส่งข้อความถึงแอดมิน</div></div>';
+
+    var bodyEl = $('wl-chat-body');
+    bodyEl.innerHTML =
+      '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px;">' +
+      '<strong style="font-size:var(--text-ui);">เรื่องของฉัน (' +
+      list.length +
+      ')</strong>' +
+      '<button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-chat-new">แจ้งเรื่องใหม่</button>' +
+      '</div>' +
+      itemsHtml;
+
+    bodyEl.querySelector('#btn-chat-new').addEventListener('click', function () {
+      startChatBot(false);
+    });
+    var cards = bodyEl.querySelectorAll('[data-chat-open-thread]');
+    for (var i = 0; i < cards.length; i++) {
+      cards[i].addEventListener('click', function () {
+        openBranchThread(Number(this.getAttribute('data-chat-open-thread')));
+      });
+    }
+  }
+
+  function renderChatThread() {
+    var t = state.chat.activeThread;
+    var posts = state.chat.activePosts || [];
+    if (!t) return;
+
+    $('wl-chat-title').textContent = 'เรื่อง #' + t.id;
+    $('wl-chat-sub').textContent = t.unit_code + ' · ' + msgTopicLabel(t.topic);
+    $('btn-chat-back').hidden = false;
+
+    var streamHtml = posts
+      .map(function (p) {
+        var isRight = p.side === 'BRANCH';
+        var who = isRight ? 'สาขา' : 'แอดมิน';
+        return (
+          '<div class="wl-chat-row ' +
+          (isRight ? 'is-right' : 'is-left') +
+          '">' +
+          '<div class="wl-chat-bubble">' +
+          escapeMultiline(p.body) +
+          '</div>' +
+          '<div class="wl-chat-meta tabular">' +
+          F.escapeHtml(who) +
+          ' · ' +
+          F.escapeHtml(p.author_name || p.author) +
+          ' · ' +
+          F.formatThaiDateTime(p.created_at) +
+          '</div>' +
+          '</div>'
+        );
+      })
+      .join('');
+
+    var bodyEl = $('wl-chat-body');
+    bodyEl.innerHTML =
+      '<div class="wl-msg-thread-summary">' +
+      '<div style="display:flex; justify-content:space-between; align-items:center; gap:8px; flex-wrap:wrap;">' +
+      '<strong>' +
+      F.escapeHtml(msgTopicLabel(t.topic)) +
+      '</strong>' +
+      msgStatusBadge(t.status) +
+      '</div>' +
+      '<div class="tabular">รหัส ' +
+      F.escapeHtml(t.salary_code) +
+      ' · ' +
+      F.escapeHtml(t.emp_name) +
+      '</div>' +
+      '</div>' +
+      '<div class="wl-chat-stream">' +
+      streamHtml +
+      '</div>';
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+
+    var footEl = $('wl-chat-foot');
+    footEl.hidden = false;
+    footEl.innerHTML =
+      (t.status === 'CLOSED'
+        ? '<div class="wl-hint">เรื่องนี้ปิดแล้ว หากส่งข้อความเพิ่ม เรื่องจะเปิดใหม่อัตโนมัติ</div>'
+        : '') +
+      '<div class="wl-chat-foot-row">' +
+      '<textarea id="chat-reply-inp" class="wl-textarea" maxlength="2000" placeholder="พิมพ์ข้อความเพิ่มเติมถึงแอดมิน..."></textarea>' +
+      '<button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-chat-reply-send">ส่ง</button>' +
+      '</div>';
+
+    var sendBtn = footEl.querySelector('#btn-chat-reply-send');
+    sendBtn.addEventListener('click', function () {
+      submitBranchReply(sendBtn);
+    });
+  }
+
+  async function submitBranchReply(btn) {
+    var t = state.chat.activeThread;
+    var inp = $('chat-reply-inp');
+    if (!t || !inp) return;
+    var text = inp.value.trim();
+    if (!text) {
+      showToast('กรุณาพิมพ์ข้อความก่อนส่ง');
+      inp.focus();
+      return;
+    }
+    setBtnBusy(btn, true, 'กำลังส่ง...');
+    try {
+      var res = await Api.callApi('msg.reply', { thread_id: Number(t.id), body: text });
+      showToast(
+        res.notified === false
+          ? 'ส่งข้อความแล้ว (ไม่สามารถส่งแจ้งเตือน LINE ถึงแอดมินได้)'
+          : 'ส่งข้อความถึงแอดมินแล้ว',
+      );
+      await openBranchThread(t.id);
+    } catch (err) {
+      showToast(err.message || 'ส่งข้อความไม่สำเร็จ');
+      setBtnBusy(btn, false);
+    }
+  }
+
+  function renderChatBot() {
+    var b = state.chat.bot;
+    $('wl-chat-title').textContent = 'แจ้งเรื่องใหม่';
+    $('wl-chat-sub').textContent = 'หน่วย ' + (state.activeUnit || '-') + ' · บอทช่วยรับเรื่อง';
+    $('btn-chat-back').hidden = false;
+
+    var rows = [];
+    // Step 1: Topic selection
+    rows.push(
+      '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">สวัสดีครับ ต้องการแจ้งเรื่องอะไรถึงแอดมิน</div></div>',
+    );
+    if (b.step === 1) {
+      rows.push(
+        '<div class="wl-chat-choices">' +
+          MSG_TOPICS.map(function (t) {
+            var isPrev = b.topic === t.code;
+            return (
+              '<button type="button" class="wl-btn ' +
+              (isPrev ? 'wl-btn-primary' : 'wl-btn-secondary') +
+              ' wl-chat-choice-btn" data-bot-topic="' +
+              t.code +
+              '" aria-pressed="' +
+              (isPrev ? 'true' : 'false') +
+              '">' +
+              F.escapeHtml(t.label) +
+              '</button>'
+            );
+          }).join('') +
+          '</div>',
+      );
+    } else {
+      rows.push(
+        '<div class="wl-chat-row is-right"><div class="wl-chat-bubble">' +
+          F.escapeHtml(msgTopicLabel(b.topic)) +
+          '</div></div>',
+      );
+    }
+
+    // Step 2: Salary code
+    if (b.step >= 2) {
+      rows.push(
+        '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">รหัสเงินเดือนของพนักงาน</div></div>',
+      );
+    }
+    if (b.step > 2) {
+      rows.push(
+        '<div class="wl-chat-row is-right"><div class="wl-chat-bubble tabular">' +
+          F.escapeHtml(b.salary_code) +
+          '</div></div>',
+      );
+      if (b.matchedEmpText) {
+        rows.push(
+          '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">พบในระบบ: <strong>' +
+            F.escapeHtml(b.matchedEmpText) +
+            '</strong><br/><span class="wl-hint">กรุณาพิมพ์ชื่อ-นามสกุลพนักงานในข้อถัดไปเพื่อยืนยัน</span></div></div>',
+        );
+      }
+    }
+
+    // Step 3: Employee name
+    if (b.step >= 3) {
+      rows.push(
+        '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">ชื่อ-นามสกุลพนักงาน</div></div>',
+      );
+    }
+    if (b.step > 3) {
+      rows.push(
+        '<div class="wl-chat-row is-right"><div class="wl-chat-bubble">' +
+          F.escapeHtml(b.emp_name) +
+          '</div></div>',
+      );
+    }
+
+    // Step 4: Details
+    if (b.step >= 4) {
+      var topicHint = MSG_TOPIC_MAP[b.topic] ? MSG_TOPIC_MAP[b.topic].hint : '';
+      rows.push(
+        '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">รายละเอียดที่ต้องการแจ้ง' +
+          (topicHint ? '<div class="wl-hint" style="margin-top:4px;">' + F.escapeHtml(topicHint) + '</div>' : '') +
+          '</div></div>',
+      );
+    }
+    if (b.step > 4) {
+      rows.push(
+        '<div class="wl-chat-row is-right"><div class="wl-chat-bubble">' +
+          escapeMultiline(b.body) +
+          '</div></div>',
+      );
+    }
+
+    // Step 5: Summary & Confirm
+    if (b.step >= 5) {
+      rows.push(
+        '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">' +
+          '<strong>สรุปเรื่องที่จะส่งถึงแอดมิน</strong>' +
+          '<div style="margin-top:6px;" class="tabular"><strong>สาขา/แผนก:</strong> ' +
+          F.escapeHtml(state.activeUnit) +
+          '</div>' +
+          '<div><strong>หัวข้อ:</strong> ' +
+          F.escapeHtml(msgTopicLabel(b.topic)) +
+          '</div>' +
+          '<div class="tabular"><strong>รหัสเงินเดือน:</strong> ' +
+          F.escapeHtml(b.salary_code) +
+          '</div>' +
+          '<div><strong>ชื่อ-นามสกุล:</strong> ' +
+          F.escapeHtml(b.emp_name) +
+          '</div>' +
+          '<div><strong>รายละเอียด:</strong><br/>' +
+          escapeMultiline(b.body) +
+          '</div>' +
+          '</div></div>',
+      );
+    }
+    if (b.step === 5) {
+      rows.push(
+        '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">' +
+          '<button type="button" class="wl-btn wl-btn-primary" id="btn-bot-submit" style="flex:1 1 auto;">ส่งเรื่อง</button>' +
+          '<button type="button" class="wl-btn wl-btn-secondary" id="btn-bot-edit">แก้ไข</button>' +
+          '</div>',
+      );
+    }
+
+    // Step 6: Submitted confirmation
+    if (b.step === 6) {
+      rows.push(
+        '<div class="wl-chat-row is-left"><div class="wl-chat-bubble">' +
+          'รับเรื่องแล้ว เลขที่ #' +
+          F.escapeHtml(b.submittedThreadId) +
+          ' เดี๋ยวแอดมินจะตอบกลับในช่องแชทนี้ครับ' +
+          '</div></div>' +
+          '<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:4px;">' +
+          '<button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-bot-go-list">ดูเรื่องของฉัน</button>' +
+          '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-bot-again">แจ้งเรื่องใหม่</button>' +
+          '</div>',
+      );
+    }
+
+    var bodyEl = $('wl-chat-body');
+    bodyEl.innerHTML = '<div class="wl-chat-stream">' + rows.join('') + '</div>';
+    bodyEl.scrollTop = bodyEl.scrollHeight;
+
+    // Bind body actions
+    var topicBtns = bodyEl.querySelectorAll('[data-bot-topic]');
+    for (var i = 0; i < topicBtns.length; i++) {
+      topicBtns[i].addEventListener('click', function () {
+        b.topic = this.getAttribute('data-bot-topic');
+        b.step = 2;
+        b.error = '';
+        renderChatBot();
+      });
+    }
+    var submitBtn = bodyEl.querySelector('#btn-bot-submit');
+    if (submitBtn) {
+      submitBtn.addEventListener('click', function () {
+        submitBotCreate(submitBtn);
+      });
+    }
+    var editBtn = bodyEl.querySelector('#btn-bot-edit');
+    if (editBtn) {
+      editBtn.addEventListener('click', function () {
+        startChatBot(true);
+      });
+    }
+    var goListBtn = bodyEl.querySelector('#btn-bot-go-list');
+    if (goListBtn) {
+      goListBtn.addEventListener('click', function () {
+        loadBranchThreads();
+      });
+    }
+    var againBtn = bodyEl.querySelector('#btn-bot-again');
+    if (againBtn) {
+      againBtn.addEventListener('click', function () {
+        startChatBot(false);
+      });
+    }
+
+    // Footer input for steps 2, 3, 4
+    var footEl = $('wl-chat-foot');
+    if (b.step === 2 || b.step === 3 || b.step === 4) {
+      footEl.hidden = false;
+      var errHtml = b.error
+        ? '<div class="wl-error-msg" style="display:flex;">' + F.escapeHtml(b.error) + '</div>'
+        : '';
+      var inputHtml = '';
+      if (b.step === 2) {
+        inputHtml =
+          '<input id="chat-bot-inp" class="wl-input tabular" type="text" inputmode="numeric" maxlength="10" placeholder="ตัวเลข 6-10 หลัก เช่น 100001" value="' +
+          F.escapeHtml(b.salary_code) +
+          '" />';
+      } else if (b.step === 3) {
+        inputHtml =
+          '<input id="chat-bot-inp" class="wl-input" type="text" maxlength="120" placeholder="พิมพ์ชื่อ-นามสกุลพนักงาน" value="' +
+          F.escapeHtml(b.emp_name) +
+          '" />';
+      } else {
+        var ph = MSG_TOPIC_MAP[b.topic] ? MSG_TOPIC_MAP[b.topic].hint : 'พิมพ์รายละเอียดที่ต้องการแจ้ง';
+        inputHtml =
+          '<textarea id="chat-bot-inp" class="wl-textarea" maxlength="2000" placeholder="' +
+          F.escapeHtml(ph) +
+          '">' +
+          F.escapeHtml(b.body) +
+          '</textarea>';
+      }
+      footEl.innerHTML =
+        errHtml +
+        '<div class="wl-chat-foot-row">' +
+        inputHtml +
+        '<button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-bot-next">ถัดไป</button>' +
+        '</div>';
+
+      var inpEl = footEl.querySelector('#chat-bot-inp');
+      var nextBtn = footEl.querySelector('#btn-bot-next');
+      nextBtn.addEventListener('click', submitBotStep);
+      inpEl.addEventListener('keydown', function (ev) {
+        if (b.step !== 4 && ev.key === 'Enter') {
+          ev.preventDefault();
+          submitBotStep();
+        }
+      });
+      inpEl.focus();
+    } else {
+      footEl.hidden = true;
+      footEl.innerHTML = '';
+    }
+  }
+
+  function submitBotStep() {
+    var b = state.chat.bot;
+    var inpEl = $('chat-bot-inp');
+    if (!inpEl) return;
+    var val = inpEl.value.trim();
+
+    if (b.step === 2) {
+      if (!MSG_SALARY_RE.test(val)) {
+        b.error = 'กรุณากรอกรหัสเงินเดือนเป็นตัวเลข 6-10 หลัก';
+        renderChatBot();
+        return;
+      }
+      b.salary_code = val;
+      var emps = state.branchDash && Array.isArray(state.branchDash.employees) ? state.branchDash.employees : [];
+      var found = emps.find(function (e) {
+        return String(e.salary_code) === val;
+      });
+      b.matchedEmpText = found ? found.name + (found.position ? ' (' + found.position + ')' : '') : '';
+      b.error = '';
+      b.step = 3;
+      renderChatBot();
+      return;
+    }
+
+    if (b.step === 3) {
+      if (val.length < 2 || val.length > 120) {
+        b.error = 'กรุณากรอกชื่อ-นามสกุลพนักงาน (2-120 ตัวอักษร)';
+        renderChatBot();
+        return;
+      }
+      b.emp_name = val;
+      b.error = '';
+      b.step = 4;
+      renderChatBot();
+      return;
+    }
+
+    if (b.step === 4) {
+      if (val.length < 1 || val.length > 2000) {
+        b.error = 'กรุณากรอกรายละเอียดที่ต้องการแจ้ง (1-2000 ตัวอักษร)';
+        renderChatBot();
+        return;
+      }
+      b.body = val;
+      b.error = '';
+      b.step = 5;
+      renderChatBot();
+    }
+  }
+
+  async function submitBotCreate(btn) {
+    var b = state.chat.bot;
+    setBtnBusy(btn, true, 'กำลังส่งเรื่อง...');
+    try {
+      var res = await Api.callApi('msg.create', {
+        op_id: b.opId,
+        unit_code: state.activeUnit,
+        topic: b.topic,
+        salary_code: b.salary_code,
+        emp_name: b.emp_name,
+        body: b.body,
+      });
+      b.submittedThreadId = res.thread.id;
+      b.opId = Api.makeUuid();
+      b.step = 6;
+      renderChatBot();
+      refreshMsgUnread();
+      if (res.notified === false) {
+        showToast('บันทึกเรื่องแล้ว (ส่งแจ้งเตือน LINE ไม่สำเร็จ)');
+      } else {
+        showToast('ส่งเรื่องถึงแอดมินเรียบร้อย #' + res.thread.id);
+      }
+    } catch (err) {
+      showToast(err.message || 'ส่งเรื่องไม่สำเร็จ');
+      setBtnBusy(btn, false);
     }
   }
 
@@ -3262,7 +4234,9 @@
         '<div class="wl-letter-viewport"><div id="modal-letter-stage"></div></div>' +
         '<div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">' +
         (isQueued
-          ? '<button type="button" class="wl-btn wl-btn-primary" id="btn-let-issue">ยืนยันออกเลข MEMO (DocGen)</button>'
+          ? '<label style="display:flex; gap:6px; align-items:center; margin-right:auto;">' +
+            '<input type="checkbox" id="chk-let-nosign" /> พนักงานลาออกแล้ว ไม่ต้องรับลายเซ็น (ออกเลขเก็บเป็นประวัติ)</label>' +
+            '<button type="button" class="wl-btn wl-btn-primary" id="btn-let-issue">ยืนยันออกเลข MEMO (DocGen)</button>'
           : '<button type="button" class="wl-btn wl-btn-primary" id="btn-let-pdf">สร้าง PDF และแนบเข้าระบบ</button>' +
             '<button type="button" class="wl-btn wl-btn-secondary" id="btn-let-print">พิมพ์ A4</button>') +
         '</div>';
@@ -3294,6 +4268,7 @@
               step_id: Number(stepId),
               issue_key: issueKey,
               extra: extra,
+              no_signature: Boolean(body.querySelector('#chk-let-nosign') && body.querySelector('#chk-let-nosign').checked),
             });
             currentStep = res.step;
             currentLetter = res.letter;
@@ -3368,6 +4343,19 @@
       await loadPrepared(undefined);
     } catch (err) {
       body.innerHTML = '<div class="wl-notice wl-notice-danger">' + F.escapeHtml(err.message) + '</div>';
+    }
+  }
+
+  async function markLetterNoSignature(stepId, btn) {
+    if (!window.confirm('ยืนยันว่าพนักงานลาออกแล้ว ใบเตือนนี้ไม่ต้องรอฉบับเซ็น (เลข MEMO ยังเก็บเป็นประวัติ)')) return;
+    setBtnBusy(btn, true, 'กำลังบันทึก...');
+    try {
+      await Api.callApi('letter.noSignature', { step_id: stepId });
+      showToast('บันทึกแล้ว: ไม่ต้องรอฉบับเซ็น');
+      await refreshAdminData();
+    } catch (err) {
+      showToast(err.message || 'บันทึกไม่สำเร็จ');
+      setBtnBusy(btn, false);
     }
   }
 
@@ -3969,6 +4957,7 @@
         updateHeaderMeta();
         mountScopePickers();
         switchScreen('branch');
+        if (state.chat.open && state.chat.view === 'list') loadBranchThreads();
         return;
       }
       var resignStaff = ev.target.closest('[data-resign-staff]');
@@ -4057,6 +5046,11 @@
         openDismissOrVoidStepModal(Number(disStep.getAttribute('data-dismiss-step')), false);
         return;
       }
+      var noSign = ev.target.closest('[data-nosign-step]');
+      if (noSign) {
+        markLetterNoSignature(Number(noSign.getAttribute('data-nosign-step')), noSign);
+        return;
+      }
       var voidLet = ev.target.closest('[data-void-letter]');
       if (voidLet) {
         openDismissOrVoidStepModal(Number(voidLet.getAttribute('data-void-letter')), true);
@@ -4110,6 +5104,11 @@
           return r.code === ruleEdit.getAttribute('data-rule-edit');
         });
         if (re) openRuleModal(re);
+        return;
+      }
+      var admMsgOpen = ev.target.closest('[data-adm-msg-open]');
+      if (admMsgOpen) {
+        openAdminMsgModal(Number(admMsgOpen.getAttribute('data-adm-msg-open')));
       }
     });
 
@@ -4260,7 +5259,7 @@
       switchScreen(state.screen);
     });
 
-    // Drawer & Modal close controls + Escape key
+    // Drawer & Modal close controls + Branch Chat + Escape key
     $('btn-close-drawer').addEventListener('click', closeDrawer);
     $('staff-drawer-overlay').addEventListener('click', function (ev) {
       if (ev.target === this) closeDrawer();
@@ -4269,12 +5268,18 @@
     $('modal-overlay').addEventListener('click', function (ev) {
       if (ev.target === this) closeModal();
     });
+    $('wl-chat-fab').addEventListener('click', toggleChatPanel);
+    $('btn-chat-close').addEventListener('click', closeChatPanel);
+    $('btn-chat-back').addEventListener('click', function () {
+      loadBranchThreads();
+    });
     document.addEventListener('keydown', function (ev) {
       if (ev.key === 'Escape') {
         closeAllSelects(null);
         closeUploadSheet();
         closeModal();
         closeDrawer();
+        closeChatPanel();
       }
     });
 
@@ -4307,6 +5312,8 @@
     $('wl-gate').hidden = false;
     $('wl-app').hidden = true;
     $('wl-mobile-dock').hidden = true;
+    $('wl-chat-fab').hidden = true;
+    $('wl-chat-panel').hidden = true;
     $('gate-message').className = 'wl-notice';
     $('gate-message').textContent = 'กำลังตรวจสอบสิทธิ์จาก Job Tracker...';
 
@@ -4348,10 +5355,14 @@
       $('wl-gate').hidden = true;
       $('wl-app').hidden = false;
       $('wl-mobile-dock').hidden = false;
+      $('wl-chat-fab').hidden = showAdmin;
+      $('wl-chat-panel').hidden = true;
 
-      // Load initial badges in background for approvers / admin
+      // Load initial badges in background for approvers / admin + unread chat count
       if (showAppr) refreshZoneDashboard().catch(function () {});
       if (showAdmin) refreshAdminData().catch(function () {});
+      refreshMsgUnread().catch(function () {});
+      startMsgUnreadPolling();
 
       var startScreen = qs.get('screen') || 'branch';
       await switchScreen(startScreen);

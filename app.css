@@ -1171,6 +1171,9 @@ body {
 }
 .wl-pill,
 .wl-subtab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   min-height: 38px;
   padding: 6px 14px;
   border-radius: var(--radius-pill);
@@ -1861,6 +1864,8 @@ body {
   .wl-topbar-wrap,
   .wl-desktop-tabs,
   .wl-mobile-dock,
+  .wl-chat-fab,
+  .wl-chat-panel,
   .wl-toast {
     display: none !important;
   }
@@ -1934,4 +1939,246 @@ body {
 .wl-table-row[hidden] {
   display: none;
 }
+
+/* -----------------------------------------------------------------------------
+   11. BRANCH-TO-ADMIN CHAT WIDGET & ADMIN MESSAGES (Mobile-First)
+   ----------------------------------------------------------------------------- */
+.wl-chat-fab {
+  position: fixed;
+  right: var(--space-4);
+  bottom: 92px; /* float above .wl-mobile-dock on < 1024px */
+  z-index: 60;
+  width: 56px;
+  height: 56px;
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border-glass-highlight);
+  background: var(--color-primary);
+  color: var(--color-on-primary);
+  box-shadow: var(--shadow-float);
+  display: grid;
+  place-items: center;
+  cursor: pointer;
+  padding: 0;
+  transition: background var(--dur-fast) ease, transform var(--dur-fast) ease, box-shadow var(--dur-fast) ease;
+}
+.wl-chat-fab:hover {
+  background: var(--color-primary-hover);
+  transform: translateY(-2px);
+}
+.wl-chat-fab:active {
+  background: var(--color-primary-active);
+  transform: translateY(0);
+}
+.wl-chat-fab:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 3px;
+  box-shadow: 0 0 0 5px var(--ring-focus);
+}
+.wl-chat-fab-badge {
+  position: absolute;
+  top: -4px;
+  right: -4px;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 6px;
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  color: var(--color-on-danger);
+  border: 2px solid var(--surface-solid);
+  font-size: 0.72rem;
+  font-weight: 700;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.wl-chat-panel {
+  position: fixed;
+  inset: 0;
+  z-index: 70;
+  width: 100%;
+  height: 100%;
+  border-radius: 0;
+  background: var(--surface-solid);
+  border: 0;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  box-shadow: var(--shadow-float);
+}
+.wl-chat-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-glass-strong);
+  border-bottom: 1px solid var(--border-hairline);
+  flex-shrink: 0;
+}
+.wl-chat-head-l {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-width: 0;
+}
+.wl-chat-body {
+  flex: 1 1 auto;
+  overflow-y: auto;
+  padding: var(--space-4);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background: var(--bg-canvas);
+}
+.wl-chat-foot {
+  padding: var(--space-3) var(--space-4);
+  background: var(--surface-solid);
+  border-top: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  flex-shrink: 0;
+}
+.wl-chat-foot-row {
+  display: flex;
+  gap: var(--space-2);
+  align-items: flex-end;
+}
+.wl-chat-foot-row .wl-input,
+.wl-chat-foot-row .wl-textarea {
+  flex: 1 1 auto;
+  min-height: 44px;
+}
+.wl-chat-foot-row .wl-textarea {
+  min-height: 60px;
+  max-height: 140px;
+}
+
+.wl-chat-stream {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.wl-chat-row {
+  display: flex;
+  flex-direction: column;
+  max-width: 86%;
+  gap: 3px;
+}
+.wl-chat-row.is-left {
+  align-self: flex-start;
+  align-items: flex-start;
+}
+.wl-chat-row.is-right {
+  align-self: flex-end;
+  align-items: flex-end;
+}
+.wl-chat-bubble {
+  padding: 10px 14px;
+  border-radius: 16px;
+  border: 1px solid var(--border-hairline);
+  font-size: var(--text-ui);
+  line-height: 1.55;
+  word-break: break-word;
+}
+.wl-chat-row.is-left .wl-chat-bubble {
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  border-bottom-left-radius: 6px;
+}
+.wl-chat-row.is-right .wl-chat-bubble {
+  background: var(--color-primary);
+  border-color: var(--color-primary);
+  color: var(--color-on-primary);
+  border-bottom-right-radius: 6px;
+}
+.wl-chat-meta {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  padding: 0 4px;
+}
+
+.wl-chat-choices {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+.wl-chat-choice-btn {
+  width: 100%;
+  justify-content: flex-start;
+  text-align: left;
+}
+.wl-chat-thread-card {
+  width: 100%;
+  text-align: left;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  border: 1px solid var(--border-hairline);
+  background: var(--surface-solid);
+  color: var(--text-primary);
+  font-family: inherit;
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  transition: border-color var(--dur-fast) ease, background var(--dur-fast) ease;
+}
+.wl-chat-thread-card:hover {
+  border-color: var(--border-strong);
+  background: var(--surface-subtle);
+}
+.wl-chat-thread-card:focus-visible {
+  outline: 2px solid var(--color-primary);
+  outline-offset: 2px;
+}
+.wl-chat-thread-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+.wl-msg-unread-dot {
+  width: 9px;
+  height: 9px;
+  border-radius: var(--radius-pill);
+  background: var(--color-danger);
+  display: inline-block;
+  flex-shrink: 0;
+}
+.wl-msg-thread-summary {
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--surface-subtle);
+  border: 1px solid var(--border-hairline);
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-caption);
+}
+.wl-adm-msg-stream {
+  max-height: 360px;
+  overflow-y: auto;
+  padding: var(--space-3);
+  border-radius: var(--radius-control);
+  background: var(--bg-canvas);
+  border: 1px solid var(--border-hairline);
+}
+
+@media (min-width: 1024px) {
+  .wl-chat-fab {
+    right: var(--space-6);
+    bottom: var(--space-6);
+  }
+  .wl-chat-panel {
+    inset: auto var(--space-6) 92px auto;
+    width: 380px;
+    height: min(600px, calc(100vh - 116px));
+    border-radius: var(--radius-hero);
+    border: 1px solid var(--border-hairline);
+    background: var(--surface-glass-strong);
+  }
+}
+
 
