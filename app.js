@@ -45,6 +45,7 @@
     staffFilter: 'all',
     apprFilter: 'all',
     selectedApprIds: new Set(),
+    issuedFilter: { q: '', kind: 'new' },
     rec: {
       mode: 'deduction',
       unitCode: '',
@@ -2448,6 +2449,43 @@
     renderAdminTabPanel();
   }
 
+  var CARRIED_MEMO = 'ยกมาจากระบบเดิม';
+  var ISSUED_FILTERS = [
+    { key: 'all', label: 'ทั้งหมด' },
+    { key: 'new', label: 'ออกในระบบนี้' },
+    { key: 'waiting', label: 'รออัปโหลดฉบับเซ็น' },
+    { key: 'carried', label: 'ยกมาจากระบบเดิม' },
+  ];
+
+  // Filters the issued-letter rows in place (no re-render, so the search box keeps focus).
+  function applyIssuedFilter() {
+    var rows = document.querySelectorAll('[data-issued-row]');
+    var words = String(state.issuedFilter.q || '').toLowerCase().trim().split(/\s+/).filter(Boolean);
+    var kind = state.issuedFilter.kind;
+    var shown = 0;
+    for (var i = 0; i < rows.length; i++) {
+      var r = rows[i];
+      var carried = r.getAttribute('data-carried') === '1';
+      var okKind =
+        kind === 'all' ||
+        (kind === 'new' && !carried) ||
+        (kind === 'carried' && carried) ||
+        (kind === 'waiting' && !carried && r.getAttribute('data-status') === 'ISSUED');
+      var hay = r.getAttribute('data-q');
+      var ok =
+        okKind &&
+        words.every(function (w) {
+          return hay.indexOf(w) !== -1;
+        });
+      r.hidden = !ok;
+      if (ok) shown++;
+    }
+    var cnt = $('issued-count');
+    if (cnt) cnt.textContent = shown === rows.length ? String(rows.length) : shown + ' จาก ' + rows.length;
+    var none = $('issued-nomatch');
+    if (none) none.hidden = shown > 0 || !rows.length;
+  }
+
   async function renderAdminTabPanel() {
     var host = $('admin-panel-host');
     var tab = state.adminTab;
@@ -2499,15 +2537,36 @@
         '<div class="wl-glass wl-table-card">' +
         '<div class="wl-table-toolbar"><h2 class="wl-h2">ใบเตือนที่ออกเลขแล้วในปี ' +
         (state.scoreYear + 543) +
-        ' (' +
+        ' (<span id="issued-count">' +
         issued.length +
-        ')</h2></div>' +
+        '</span>)</h2></div>' +
         (issued.length
-          ? issued
+          ? '<div class="wl-issued-filter">' +
+            '<input type="search" id="inp-issued-q" class="wl-input" autocomplete="off" placeholder="ค้นหา ชื่อ รหัสพนักงาน เลข MEMO หรือสาขา..." aria-label="ค้นหาใบเตือนที่ออกเลขแล้ว" value="' +
+            F.escapeHtml(state.issuedFilter.q) +
+            '" />' +
+            '<div class="wl-pills" id="issued-filter-pills" role="group" aria-label="กรองใบเตือนที่ออกเลขแล้ว">' +
+            ISSUED_FILTERS.map(function (f) {
+              return (
+                '<button type="button" class="wl-pill" data-issued-filter="' + f.key + '" aria-pressed="' +
+                (state.issuedFilter.kind === f.key ? 'true' : 'false') + '">' + f.label + '</button>'
+              );
+            }).join('') +
+            '</div></div>' +
+            '<div class="wl-empty-state" id="issued-nomatch" hidden>ไม่พบใบเตือนตามที่ค้นหา</div>' +
+            issued
               .map(function (it) {
                 var extra = it.extra || {};
                 return (
-                  '<div class="wl-table-row">' +
+                  '<div class="wl-table-row" data-issued-row data-carried="' +
+                  (it.memo_no === CARRIED_MEMO ? '1' : '0') +
+                  '" data-status="' +
+                  F.escapeHtml(it.status) +
+                  '" data-q="' +
+                  F.escapeHtml(
+                    [it.employee_name, it.salary_code, it.memo_no, it.unit_code, it.unit_name, it.subject].join(' ').toLowerCase(),
+                  ) +
+                  '">' +
                   '<div><strong>' +
                   F.escapeHtml(it.employee_name) +
                   '</strong><div class="wl-hint tabular">' +
@@ -2547,6 +2606,24 @@
               .join('')
           : '<div class="wl-empty-state">ยังไม่มีใบเตือนที่ออกเลขในปีคะแนนนี้</div>') +
         '</div>';
+      applyIssuedFilter();
+      var qEl = $('inp-issued-q');
+      if (qEl) {
+        qEl.addEventListener('input', function () {
+          state.issuedFilter.q = qEl.value;
+          applyIssuedFilter();
+        });
+        $('issued-filter-pills').addEventListener('click', function (ev) {
+          var b = ev.target.closest('[data-issued-filter]');
+          if (!b) return;
+          state.issuedFilter.kind = b.getAttribute('data-issued-filter');
+          var pills = this.querySelectorAll('[data-issued-filter]');
+          for (var i = 0; i < pills.length; i++) {
+            pills[i].setAttribute('aria-pressed', pills[i] === b ? 'true' : 'false');
+          }
+          applyIssuedFilter();
+        });
+      }
       return;
     }
 
