@@ -2956,6 +2956,9 @@
           '"><div><strong>ผล Dry Run จากเซิร์ฟเวอร์: ' +
           (dr.ok ? 'ผ่านพร้อมนำเข้าจริง' : 'พบข้อผิดพลาด ' + (dr.errors || []).length + ' รายการ') +
           '</strong>' +
+          ((dr.skipped || []).length
+            ? '<br/>ข้ามรายการที่นำเข้าไปแล้ว ' + dr.skipped.length + ' แถว (ไม่นำเข้าซ้ำ)'
+            : '') +
           ((dr.errors || []).length
             ? '<br/>' +
               dr.errors
@@ -3013,19 +3016,34 @@
     host.querySelector('#btn-imp-commit').addEventListener('click', async function () {
       var btn = this;
       setBtnBusy(btn, true, 'กำลังนำเข้า...');
+      // Small batches keep each request well under the server time limit; rows already
+      // imported are skipped by the server, so pressing again after a cut-off is safe.
+      var BATCH = 40;
+      var imported = 0;
+      var skipped = 0;
       try {
-        var res = await Api.callApi('import.history', {
-          kind: imp.kind,
-          rows: imp.rows,
-          dryRun: false,
-        });
+        for (var b = 0; b < imp.rows.length; b += BATCH) {
+          setBtnBusy(btn, true, 'กำลังนำเข้า ' + Math.min(b + BATCH, imp.rows.length) + '/' + imp.rows.length + '...');
+          var res = await Api.callApi('import.history', {
+            kind: imp.kind,
+            rows: imp.rows.slice(b, b + BATCH),
+            dryRun: false,
+          });
+          imported += res.imported || 0;
+          skipped += (res.skipped || []).length;
+        }
         imp.rows = [];
         imp.dryRunRes = null;
-        showToast('นำเข้าข้อมูลเรียบร้อย ' + (res.imported || 0) + ' รายการ');
+        showToast(
+          'นำเข้าเรียบร้อย ' + imported + ' รายการ' + (skipped ? ' · ข้ามรายการที่นำเข้าไปแล้ว ' + skipped + ' รายการ' : ''),
+        );
         renderHistoryImportPanel(host);
         await refreshAdminData();
       } catch (err) {
-        showToast(err.message || 'นำเข้าข้อมูลไม่สำเร็จ');
+        showToast(
+          (err.message || 'นำเข้าข้อมูลไม่สำเร็จ') +
+            (imported ? ' (นำเข้าแล้ว ' + imported + ' รายการ กดยืนยันอีกครั้งเพื่อนำเข้าส่วนที่เหลือ)' : ''),
+        );
       } finally {
         setBtnBusy(btn, false);
       }
