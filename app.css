@@ -1934,3 +1934,24 @@ body {
 .wl-table-row[hidden] {
   display: none;
 }
+
+/* Letter print: only #wl-print-root (copy of the A4 pages) goes to paper */
+#wl-print-root {
+  display: none;
+}
+@media print {
+  @page {
+    size: A4;
+    margin: 0;
+  }
+  body.wl-print-letter > *:not(#wl-print-root) {
+    display: none !important;
+  }
+  body.wl-print-letter #wl-print-root {
+    display: block;
+  }
+  body.wl-print-letter #wl-print-root .wl-a4-page {
+    margin: 0;
+    box-shadow: none;
+  }
+}

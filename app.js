@@ -3285,7 +3285,21 @@
       var printBtn = body.querySelector('#btn-let-print');
       if (printBtn) {
         printBtn.addEventListener('click', function () {
+          // Print only the letter: copy its pages to a top-level box; CSS hides everything else while printing.
+          Letter.fitLetterPages(stage);
+          var box = document.createElement('div');
+          box.id = 'wl-print-root';
+          box.innerHTML = stage.innerHTML;
+          document.body.appendChild(box);
+          document.body.classList.add('wl-print-letter');
+          var done = function () {
+            document.body.classList.remove('wl-print-letter');
+            if (box.parentNode) box.parentNode.removeChild(box);
+            window.removeEventListener('afterprint', done);
+          };
+          window.addEventListener('afterprint', done);
           window.print();
+          setTimeout(done, 1000); // afterprint is not fired everywhere; print() blocks until the dialog closes
         });
       }
     }
