@@ -246,6 +246,12 @@
 
   document.addEventListener('click', function (ev) {
     if (!ev.target.closest('.wl-select')) closeAllSelects(null);
+    // "เพิ่มเติม" row menus: close others, and close this one once an item is chosen
+    var keep = ev.target.closest('summary') ? ev.target.closest('.wl-more') : null;
+    var open = document.querySelectorAll('details.wl-more[open]');
+    for (var i = 0; i < open.length; i++) {
+      if (open[i] !== keep) open[i].removeAttribute('open');
+    }
   });
 
   function mountPastelSelect(hostEl, config) {
@@ -2744,28 +2750,24 @@
                   F.escapeHtml(it.subject) +
                   (it.issued_at ? ' · ' + F.formatThaiDate(String(it.issued_at).slice(0, 10)) : '') +
                   '</div>' +
-                  '<div style="display:flex; gap:6px; flex-wrap:wrap;">' +
+                  // One line per letter: main action + "เพิ่มเติม" menu for the rest
+                  '<div class="wl-row-actions">' +
                   '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-letter="' +
                   it.id +
                   '">ดู A4 / PDF</button>' +
+                  '<details class="wl-more"><summary class="wl-btn wl-btn-secondary wl-btn-sm" aria-label="คำสั่งเพิ่มเติม">เพิ่มเติม</summary>' +
+                  '<div class="wl-more-menu" role="menu">' +
                   (extra.pdf_file_id
-                    ? '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-file-id="' +
-                      extra.pdf_file_id +
-                      '">PDF</button>'
+                    ? '<button type="button" role="menuitem" data-open-file-id="' + extra.pdf_file_id + '">เปิดไฟล์ PDF</button>'
                     : '') +
                   (extra.signed_file_id
-                    ? '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-file-id="' +
-                      extra.signed_file_id +
-                      '">ฉบับเซ็น</button>'
+                    ? '<button type="button" role="menuitem" data-open-file-id="' + extra.signed_file_id + '">เปิดฉบับเซ็น</button>'
                     : '') +
                   (it.status === 'ISSUED' && !extra.no_signature && it.memo_no !== CARRIED_MEMO
-                    ? '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-nosign-step="' +
-                      it.id +
-                      '">ลาออกแล้ว ไม่ต้องเซ็น</button>'
+                    ? '<button type="button" role="menuitem" data-nosign-step="' + it.id + '">ลาออกแล้ว ไม่ต้องเซ็น</button>'
                     : '') +
-                  '<button type="button" class="wl-btn wl-btn-danger-soft wl-btn-sm" data-void-letter="' +
-                  it.id +
-                  '">ยกเลิกเลข</button>' +
+                  '<button type="button" role="menuitem" class="is-danger" data-void-letter="' + it.id + '">ยกเลิกเลข</button>' +
+                  '</div></details>' +
                   '</div></div>'
                 );
               })

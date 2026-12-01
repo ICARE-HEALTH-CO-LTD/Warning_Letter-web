@@ -2182,3 +2182,58 @@ body {
 }
 
 
+
+/* Row actions: main button + "เพิ่มเติม" dropdown (keeps each row on one line) */
+.wl-row-actions {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+}
+.wl-more {
+  position: relative;
+}
+.wl-more > summary {
+  list-style: none;
+}
+.wl-more > summary::-webkit-details-marker {
+  display: none;
+}
+.wl-more-menu {
+  position: absolute;
+  right: 0;
+  top: calc(100% + 4px);
+  z-index: 30;
+  min-width: 190px;
+  display: flex;
+  flex-direction: column;
+  padding: 4px;
+  border-radius: 12px;
+  background: var(--surface-solid);
+  border: 1px solid var(--border-hairline);
+  box-shadow: 0 8px 24px rgba(15, 23, 42, 0.14);
+}
+.wl-more-menu button {
+  text-align: left;
+  padding: 8px 10px;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+.wl-more-menu button:hover,
+.wl-more-menu button:focus-visible {
+  background: var(--surface-subtle);
+}
+.wl-more-menu button.is-danger {
+  color: var(--color-danger-ink);
+}
+.wl-row-actions .wl-btn {
+  white-space: nowrap;
+}
+/* let an open row menu spill out of the clipped table card */
+.wl-table-card:has(details.wl-more[open]) {
+  overflow: visible;
+}
