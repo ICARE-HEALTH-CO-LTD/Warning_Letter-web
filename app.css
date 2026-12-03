@@ -1939,6 +1939,10 @@ body {
 .wl-table-row[hidden] {
   display: none;
 }
+/* Issued letters: long status badges ("ลาออก ไม่ต้องเซ็น") sat flush against the subject column */
+.wl-table-row[data-issued-row] {
+  column-gap: var(--space-5);
+}
 
 /* -----------------------------------------------------------------------------
    11. BRANCH-TO-ADMIN CHAT WIDGET & ADMIN MESSAGES (Mobile-First)
