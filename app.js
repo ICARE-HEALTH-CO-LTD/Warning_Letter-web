@@ -2739,12 +2739,15 @@
                   ' · ' +
                   F.escapeHtml(it.unit_code) +
                   '</div></div>' +
-                  '<div><span class="wl-badge ' +
-                  (it.status === 'SIGNED_UPLOADED' ? 'wl-badge-success' : 'wl-badge-warning') +
-                  '">' +
-                  F.escapeHtml(F.STATUS_LABELS[it.status] || it.status) +
-                  '</span>' +
-                  (extra.no_signature ? ' <span class="wl-badge">ลาออก ไม่ต้องเซ็น</span>' : '') +
+                  // A letter that needs no signature is not waiting for an upload: one badge, not "รออัปโหลดเซ็น" too
+                  '<div>' +
+                  (extra.no_signature
+                    ? '<span class="wl-badge">ออกเลขแล้ว (ลาออก ไม่ต้องเซ็น)</span>'
+                    : '<span class="wl-badge ' +
+                      (it.status === 'SIGNED_UPLOADED' ? 'wl-badge-success' : 'wl-badge-warning') +
+                      '">' +
+                      F.escapeHtml(F.STATUS_LABELS[it.status] || it.status) +
+                      '</span>') +
                   '</div>' +
                   '<div class="wl-hint tabular">' +
                   F.escapeHtml(it.subject) +
