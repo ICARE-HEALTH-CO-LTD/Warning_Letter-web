@@ -74,6 +74,10 @@
     issuedLetters: [],
     rosterAll: [],
     exportStatus: null,
+    report: {
+      rows: [],
+      filter: { unit: '', salary_code: '', from: '', to: '', dateField: 'recorded_date', kind: '', recorded_by: '' },
+    },
     logs: [],
     msgUnread: 0,
     adminMsgFilter: 'OPEN',
@@ -1078,6 +1082,7 @@
   async function switchScreen(target) {
     if (target === 'approval' && !canAccessApproval(state.viewer)) target = 'branch';
     if (target === 'admin' && !canAccessAdmin(state.viewer)) target = 'branch';
+    if (target === 'report' && !canAccessApproval(state.viewer)) target = 'branch';
     state.screen = target;
 
     var screens = document.querySelectorAll('.wl-screen');
@@ -1106,6 +1111,8 @@
         await refreshWeeklyMessage();
       } else if (target === 'approval') {
         await refreshZoneDashboard();
+      } else if (target === 'report') {
+        await refreshReport();
       } else if (target === 'admin') {
         await refreshAdminData();
       }
@@ -1511,6 +1518,36 @@
     });
   }
 
+  function downloadBlob(blob, name) {
+    var a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = name;
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(function () {
+      URL.revokeObjectURL(a.href);
+      a.remove();
+    }, 1500);
+  }
+
+  // Export every employee's remaining score. Not logged as the year-end submission (export.record).
+  function handleExportScore() {
+    // Unit and year come from the loaded data, so the label cannot disagree with the rows
+    var d = state.branchDash;
+    if (!d) return;
+    try {
+      var blob = Excel.exportScoreFile(d.employees, {
+        branch: d.unit.code,
+        year: d.score_year,
+        by: state.viewer.n,
+      });
+      downloadBlob(blob, 'คะแนนพนักงาน_' + d.unit.code + '_' + (d.score_year + 543) + '.xlsx');
+      showToast('ส่งออกคะแนนพนักงาน ' + d.unit.code + ' เรียบร้อย');
+    } catch (err) {
+      showToast(err.message || 'ส่งออกไฟล์ไม่สำเร็จ');
+    }
+  }
+
   // Export year-end Excel file (นำส่ง <BBBB>)
   async function handleExportYear(btn) {
     if (!state.activeUnit || !state.branchDash) return;
@@ -1540,20 +1577,146 @@
         by: results[1].by || state.viewer.n,
         at: results[1].at,
       });
-      var a = document.createElement('a');
-      a.href = URL.createObjectURL(blob);
-      a.download = 'นำส่ง_' + state.activeUnit + '_' + (state.scoreYear + 543) + '.xlsx';
-      document.body.appendChild(a);
-      a.click();
-      setTimeout(function () {
-        URL.revokeObjectURL(a.href);
-        a.remove();
-      }, 1500);
+      downloadBlob(blob, 'นำส่ง_' + state.activeUnit + '_' + (state.scoreYear + 543) + '.xlsx');
       showToast('ส่งออกไฟล์นำส่ง ' + (state.scoreYear + 543) + ' เรียบร้อย');
     } catch (err) {
       showToast(err.message || 'ส่งออกไฟล์ไม่สำเร็จ');
     } finally {
       setBtnBusy(btn, false);
+    }
+  }
+
+  // ---------------------------------------------------------------------------
+  // Record report (audit): who recorded what, with filters and Excel export
+  // ---------------------------------------------------------------------------
+  var REPORT_MAX_ROWS = 200;
+
+  async function refreshReport() {
+    $('rp-table').innerHTML = '<div class="wl-empty-state">กำลังโหลดรายการ...</div>';
+    $('btn-rp-export').disabled = true;
+    // shortcut: loads every record the viewer may see and filters here (the API only filters by
+    // incident date), add a recorded_at filter to ded.list / evt.list once this gets slow
+    var res = await Promise.all([
+      Api.callApi('ded.list', {}),
+      Api.callApi('evt.list', {}),
+      Api.callApi('emp.list', {}),
+    ]);
+    var deds = res[0].items || [];
+    var names = {};
+    (res[2].items || []).forEach(function (e) {
+      names[e.salary_code] = [e.title, e.first_name, e.last_name].filter(Boolean).join(' ');
+    });
+    var years = deds.map(function (d) { return d.rule_year; }).filter(function (y, i, all) {
+      return all.indexOf(y) === i;
+    });
+    var rules = {};
+    (await Promise.all(years.map(loadRulesForYear))).forEach(function (items, i) {
+      items.forEach(function (r) {
+        rules[years[i] + '|' + r.code] = r.text;
+      });
+    });
+    state.report.rows = Excel.buildRecordRows(deds, res[1].items, names, rules);
+
+    var f = state.report.filter;
+    if (!f.from && !f.to) {
+      f.to = F.bangkokTodayIso();
+      f.from = F.bangkokTodayIso(Date.now() - 29 * 86400000);
+    }
+    $('inp-rp-from').value = f.from;
+    $('inp-rp-to').value = f.to;
+    mountReportPickers();
+    renderReport();
+  }
+
+  function mountReportPickers() {
+    function distinct(key, label) {
+      var seen = {};
+      state.report.rows.forEach(function (r) {
+        if (!seen[r[key]]) seen[r[key]] = { value: r[key], label: label(r) };
+      });
+      return Object.keys(seen).sort().map(function (k) { return seen[k]; });
+    }
+    function mount(key, options, searchable) {
+      mountPastelSelect($('ps-rp-' + key), {
+        id: 'rp-' + key,
+        labelId: 'lbl-rp-' + key,
+        searchable: searchable,
+        value: state.report.filter[key],
+        options: options,
+        onChange: function (val) {
+          state.report.filter[key] = val;
+          renderReport();
+        },
+      });
+    }
+    var all = [{ value: '', label: 'ทั้งหมด' }];
+    mount('unit', all.concat(state.units.map(function (u) {
+      return { value: u.code, label: unitLabel(u) };
+    })), true);
+    mount('salary_code', all.concat(distinct('salary_code', function (r) {
+      return (r.name ? r.name + ' · ' : '') + r.salary_code;
+    })), true);
+    mount('recorded_by', all.concat(distinct('recorded_by', function (r) { return r.recorded_by; })), true);
+    mount('kind', all.concat(Object.keys(Excel.RECORD_KIND_LABELS).map(function (k) {
+      return { value: k, label: Excel.RECORD_KIND_LABELS[k] };
+    })), false);
+    mount('dateField', [
+      { value: 'recorded_date', label: 'วันที่บันทึก' },
+      { value: 'incident_date', label: 'วันที่เกิดเหตุ' },
+    ], false);
+  }
+
+  function renderReport() {
+    var rows = Excel.filterRecords(state.report.rows, state.report.filter);
+    $('btn-rp-export').disabled = !rows.length;
+    var html = rows.slice(0, REPORT_MAX_ROWS).map(function (r) {
+      var isDed = r.kind === 'DEDUCTION';
+      return (
+        '<div class="wl-table-row">' +
+        '<div><div style="font-weight:700;">' + F.escapeHtml(r.name || r.salary_code) + '</div>' +
+        '<div class="wl-hint tabular">' + F.escapeHtml(r.salary_code + ' · ' + r.unit_code) + '</div></div>' +
+        '<div><span class="wl-badge ' + (isDed ? 'wl-badge-warning' : 'wl-badge-primary') + '">' +
+        Excel.RECORD_KIND_LABELS[r.kind] + '</span>' +
+        '<div class="wl-hint tabular" style="margin-top:4px;">เกิดเหตุ ' + F.formatThaiDate(r.incident_date) + ' · ' +
+        (isDed ? '-' + r.points + ' คะแนน' : r.days + ' วัน') + '</div></div>' +
+        '<div style="font-size:var(--text-ui); overflow-wrap:anywhere;">' + F.escapeHtml(r.detail || '-') +
+        (r.rule ? '<div class="wl-hint">' + F.escapeHtml(r.rule) + '</div>' : '') + '</div>' +
+        '<div><div style="font-weight:600;">' + F.escapeHtml(r.recorded_by) + '</div>' +
+        '<div class="wl-hint tabular">' + F.formatThaiDateTime(r.recorded_at) + '</div>' +
+        '<div class="wl-hint">' + F.escapeHtml(F.STATUS_LABELS[r.status] || r.status) +
+        (r.imported ? ' · ยกมาจากระบบเดิม' : '') + '</div></div>' +
+        '</div>'
+      );
+    }).join('');
+    $('rp-table').innerHTML =
+      '<div class="wl-table-toolbar"><h2 class="wl-h2 tabular">พบ ' + rows.length + ' รายการ</h2>' +
+      (rows.length > REPORT_MAX_ROWS
+        ? '<span class="wl-hint">แสดง ' + REPORT_MAX_ROWS + ' รายการแรก · ไฟล์ Excel ได้ครบทุกรายการ</span>'
+        : '') +
+      '</div>' +
+      (rows.length
+        ? '<div class="wl-table-head"><span>พนักงาน / สาขา</span><span>ประเภท</span><span>รายละเอียด</span><span>ผู้บันทึก</span></div>' + html
+        : '<div class="wl-empty-state">ไม่พบรายการตามตัวกรองที่เลือก</div>');
+  }
+
+  function handleExportReport() {
+    var f = state.report.filter;
+    try {
+      var blob = Excel.exportRecordFile(Excel.filterRecords(state.report.rows, f), {
+        by: state.viewer.n,
+        filters: [
+          (f.dateField === 'incident_date' ? 'วันที่เกิดเหตุ ' : 'วันที่บันทึก ') +
+            (f.from ? F.formatThaiDate(f.from) : 'เริ่มต้น') + ' - ' + (f.to ? F.formatThaiDate(f.to) : 'ล่าสุด'),
+          'สาขา: ' + (f.unit || 'ทั้งหมด'),
+          'พนักงาน: ' + (f.salary_code || 'ทั้งหมด'),
+          'ประเภท: ' + (Excel.RECORD_KIND_LABELS[f.kind] || 'ทั้งหมด'),
+          'ผู้บันทึก: ' + (f.recorded_by || 'ทั้งหมด'),
+        ].join(' | '),
+      });
+      downloadBlob(blob, 'รายงานบันทึกรายการ_' + (f.from || 'all') + '_' + (f.to || 'all') + '.xlsx');
+      showToast('ส่งออกรายงานเรียบร้อย');
+    } catch (err) {
+      showToast(err.message || 'ส่งออกไฟล์ไม่สำเร็จ');
     }
   }
 
@@ -5257,6 +5420,14 @@
     });
 
     // Export button & refresh button
+    ['from', 'to'].forEach(function (k) {
+      $('inp-rp-' + k).addEventListener('change', function () {
+        state.report.filter[k] = this.value;
+        renderReport();
+      });
+    });
+    $('btn-rp-export').addEventListener('click', handleExportReport);
+    $('btn-export-score').addEventListener('click', handleExportScore);
     $('btn-export-year').addEventListener('click', function () {
       handleExportYear(this);
     });
@@ -5339,6 +5510,7 @@
       var showAdmin = canAccessAdmin(state.viewer);
       $('side-ops-group').hidden = !showAppr && !showAdmin;
       $('side-nav-approval').hidden = !showAppr;
+      $('side-nav-report').hidden = !showAppr;
       $('tab-nav-approval').hidden = !showAppr;
       $('dock-nav-approval').hidden = !showAppr;
       $('side-nav-admin').hidden = !showAdmin;

@@ -5,8 +5,8 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <meta name="wl-api-base" content="https://ilqjobhohgwetfnhmxxz.supabase.co/functions/v1" />
   <title>ระบบบันทึกคะแนนวินัย แต้มฉุกเฉิน และใบเตือน</title>
-  <link rel="stylesheet" href="letter/letter.css?v=20261203b" />
-  <link rel="stylesheet" href="app.css?v=20261203b" />
+  <link rel="stylesheet" href="letter/letter.css?v=20261226a" />
+  <link rel="stylesheet" href="app.css?v=20261226a" />
 </head>
 <body>
   <!-- Glassy Floating Bubble Background -->
@@ -91,6 +91,12 @@
               <span>กล่องอนุมัติ / โซน</span>
             </span>
             <span class="wl-side-count tabular" id="side-appr-count">0</span>
+          </button>
+          <button type="button" class="wl-side-btn" data-nav="report" id="side-nav-report" hidden>
+            <span class="wl-side-btn-l">
+              <svg class="wl-icon" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><line x1="21" y1="21" x2="16.65" y2="16.65"/></svg>
+              <span>รายงานบันทึกรายการ</span>
+            </span>
           </button>
           <button type="button" class="wl-side-btn" data-nav="admin" id="side-nav-admin" hidden>
             <span class="wl-side-btn-l">
@@ -191,6 +197,10 @@
                 <p class="wl-subtitle tabular" id="branch-subtitle">คะแนนทั้งหมดคำนวณอัตโนมัติจากรายการที่อนุมัติแล้วเท่านั้น</p>
               </div>
               <div style="display:flex; flex-wrap:wrap; gap:8px;">
+                <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-export-score">
+                  <svg class="wl-icon wl-icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
+                  <span>Export คะแนนพนักงาน</span>
+                </button>
                 <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-export-year">
                   <svg class="wl-icon wl-icon-sm" viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
                   <span>Export ไฟล์นำส่ง</span>
@@ -413,6 +423,7 @@
           <div class="wl-page-head">
             <h1 id="h-approval" class="wl-h1">กล่องอนุมัติและภาพรวมโซน</h1>
             <p class="wl-subtitle">ตรวจสอบหลักฐาน อนุมัติทีละรายการหรือหลายรายการพร้อมกัน · ระบบป้องกันไม่ให้ผู้อนุมัติขั้นที่ 1 อนุมัติซ้ำในขั้นที่ 2</p>
+            <button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-jump="report" style="margin-top:8px;">รายงานบันทึกรายการ</button>
           </div>
 
           <!-- Zone Summary & Missing Weekly Checklists -->
@@ -443,6 +454,54 @@
             <h2 class="wl-h2" style="margin-bottom:var(--space-3);">สถานะรายสาขา / แผนกในความดูแล</h2>
             <div class="wl-glass wl-table-card" id="zone-units-card"></div>
           </div>
+        </section>
+
+        <!-- =================================================================
+             RECORD REPORT (ADMIN / AUDIT / approvers)
+             ================================================================= -->
+        <section id="screen-report" class="wl-screen" aria-labelledby="h-report">
+          <div class="wl-page-head">
+            <div class="wl-page-head-row">
+              <div>
+                <h1 id="h-report" class="wl-h1">รายงานการบันทึกรายการ</h1>
+                <p class="wl-subtitle">ค้นหาว่าใครบันทึกอะไร เมื่อไร รวมรายการที่ยกเลิกแล้ว · Export ได้ตามตัวกรองที่เลือก</p>
+              </div>
+              <button type="button" class="wl-btn wl-btn-primary wl-btn-sm" id="btn-rp-export" disabled>Export Excel</button>
+            </div>
+          </div>
+          <div class="wl-report-filters">
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-rp-unit">สาขา / แผนก</span>
+              <div id="ps-rp-unit"></div>
+            </div>
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-rp-salary_code">ชื่อพนักงาน</span>
+              <div id="ps-rp-salary_code"></div>
+            </div>
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-rp-recorded_by">ผู้บันทึก</span>
+              <div id="ps-rp-recorded_by"></div>
+            </div>
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-rp-kind">ประเภทการบันทึก</span>
+              <div id="ps-rp-kind"></div>
+            </div>
+            <div class="wl-field">
+              <span class="wl-label" id="lbl-rp-dateField">ช่วงเวลานับจาก</span>
+              <div id="ps-rp-dateField"></div>
+            </div>
+            <div class="wl-report-dates">
+            <div class="wl-field">
+              <label class="wl-label" for="inp-rp-from">ตั้งแต่</label>
+              <input id="inp-rp-from" class="wl-input tabular" type="date" />
+            </div>
+            <div class="wl-field">
+              <label class="wl-label" for="inp-rp-to">ถึง</label>
+              <input id="inp-rp-to" class="wl-input tabular" type="date" />
+            </div>
+            </div>
+          </div>
+          <div class="wl-glass wl-table-card" id="rp-table"></div>
         </section>
 
         <!-- =================================================================
@@ -585,11 +644,11 @@
   <script src="vendor/jspdf.umd.min.js"></script>
 
   <!-- App Modules -->
-  <script src="letter/letter.js?v=20261203b"></script>
-  <script src="lib/format.js?v=20261203b"></script>
-  <script src="lib/theme.js?v=20261203b"></script>
-  <script src="lib/api.js?v=20261203b"></script>
-  <script src="lib/excel.js?v=20261203b"></script>
-  <script src="app.js?v=20261203b"></script>
+  <script src="letter/letter.js?v=20261226a"></script>
+  <script src="lib/format.js?v=20261226a"></script>
+  <script src="lib/theme.js?v=20261226a"></script>
+  <script src="lib/api.js?v=20261226a"></script>
+  <script src="lib/excel.js?v=20261226a"></script>
+  <script src="app.js?v=20261226a"></script>
 </body>
 </html>
