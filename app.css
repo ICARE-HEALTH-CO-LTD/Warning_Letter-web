@@ -1660,7 +1660,8 @@ body {
   }
   .wl-table-head,
   .wl-table-row {
-    grid-template-columns: 1.5fr 1.1fr 1.2fr 0.9fr;
+    /* every row is its own grid: minmax(0, ...) keeps long content from moving its columns off the header */
+    grid-template-columns: minmax(0, 1.5fr) minmax(0, 1.1fr) minmax(0, 1.2fr) minmax(0, 0.9fr);
     gap: var(--space-3);
   }
   .wl-table-head {
@@ -1935,6 +1936,9 @@ body {
 }
 .wl-issued-filter .wl-input {
   flex: 1 1 260px;
+}
+.wl-table-row .wl-badge {
+  white-space: normal;
 }
 .wl-table-row[hidden] {
   display: none;
@@ -2266,3 +2270,16 @@ body {
     display: contents;
   }
 }
+
+/* Acknowledgement page opened from the LINE card */
+.wl-ack-score {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  border-radius: var(--radius-control);
+  background: var(--color-danger-soft);
+}
+.wl-ack-score strong { font-size: 2rem; line-height: 1.1; color: var(--color-danger-ink); }
+.wl-ack-score > div:last-child { text-align: right; }

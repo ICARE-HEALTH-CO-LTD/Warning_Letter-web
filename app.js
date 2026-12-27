@@ -1678,13 +1678,13 @@
         '<div><span class="wl-badge ' + (isDed ? 'wl-badge-warning' : 'wl-badge-primary') + '">' +
         Excel.RECORD_KIND_LABELS[r.kind] + '</span>' +
         '<div class="wl-hint tabular" style="margin-top:4px;">เกิดเหตุ ' + F.formatThaiDate(r.incident_date) + ' · ' +
-        (isDed ? '-' + r.points + ' คะแนน' : r.days + ' วัน') + '</div></div>' +
+        (isDed ? '-' + r.points + '&nbsp;คะแนน' : r.days + '&nbsp;วัน') + '</div></div>' +
         '<div style="font-size:var(--text-ui); overflow-wrap:anywhere;">' + F.escapeHtml(r.detail || '-') +
         (r.rule ? '<div class="wl-hint">' + F.escapeHtml(r.rule) + '</div>' : '') + '</div>' +
         '<div><div style="font-weight:600;">' + F.escapeHtml(r.recorded_by) + '</div>' +
         '<div class="wl-hint tabular">' + F.formatThaiDateTime(r.recorded_at) + '</div>' +
         '<div class="wl-hint">' + F.escapeHtml(F.STATUS_LABELS[r.status] || r.status) +
-        (r.imported ? ' · ยกมาจากระบบเดิม' : '') + '</div></div>' +
+        (r.imported ? ' · ยกมาจากระบบเดิม' : '') + '</div>' + ackBadge(r.ack) + '</div>' +
         '</div>'
       );
     }).join('');
@@ -1697,6 +1697,10 @@
       (rows.length
         ? '<div class="wl-table-head"><span>พนักงาน / สาขา</span><span>ประเภท</span><span>รายละเอียด</span><span>ผู้บันทึก</span></div>' + html
         : '<div class="wl-empty-state">ไม่พบรายการตามตัวกรองที่เลือก</div>');
+  }
+
+  function ackBadge(a) {
+    return a ? '<div style="margin-top:4px;"><span class="wl-badge wl-badge-' + a.tone + '">' + F.escapeHtml(a.text) + '</span></div>' : '';
   }
 
   function handleExportReport() {
@@ -1949,8 +1953,50 @@
     renderRecordFileList();
   }
 
-  async function handleRecordSubmit(ev) {
+  /** Admin/Audit only: true when a linked LINE account will get the card, else asks first (save again with skipLineCheck). */
+  async function confirmLineReach() {
+    var linked = null;
+    var isBranch = true;
+    try {
+      var res = await Api.callApi('ded.lineCheck', { salary_code: state.rec.salaryCode });
+      linked = res.linked;
+      isBranch = res.isBranch;
+    } catch (_err) {
+      linked = null; // the check must not stop the save; ask as if it could not be verified
+    }
+    if (linked > 0) return true;
+    var body = openModal(
+      linked === null
+        ? 'ตรวจสอบการผูก LINE ไม่ได้'
+        : isBranch
+          ? 'สาขานี้ยังไม่มีบัญชีที่ผูก LINE ที่ JT'
+          : 'พนักงานท่านนี้ยังไม่ผูก LINE ที่ JT',
+      '',
+      '<div class="wl-notice wl-notice-warning">' +
+        (linked === null
+          ? 'เชื่อมต่อ Job Tracker ไม่ได้ในขณะนี้ ถ้าบันทึกตอนนี้ LINE อาจส่งไม่ถึงพนักงาน'
+          : 'ถ้าบันทึกตอนนี้ คะแนนมีผลตามปกติ แต่จะไม่มี LINE ให้พนักงานกดยืนยัน') +
+        '</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">' +
+        '<button type="button" class="wl-btn wl-btn-secondary" id="btn-line-back">กลับไปแก้ไข</button>' +
+        '<button type="button" class="wl-btn wl-btn-primary" id="btn-line-go">' +
+        (linked === null ? 'บันทึกต่อ' : 'บันทึกโดยไม่ส่ง LINE') +
+        '</button></div>',
+    );
+    body.querySelector('#btn-line-back').addEventListener('click', closeModal);
+    body.querySelector('#btn-line-go').addEventListener('click', function () {
+      closeModal();
+      submitRecord(true);
+    });
+    return false;
+  }
+
+  function handleRecordSubmit(ev) {
     ev.preventDefault();
+    submitRecord(false);
+  }
+
+  async function submitRecord(skipLineCheck) {
     var empField = $('field-rec-emp');
     var dateField = $('field-rec-date');
     var reasonField = $('field-rec-reason');
@@ -1987,6 +2033,8 @@
     var submitBtn = $('btn-rec-submit');
     setBtnBusy(submitBtn, true, 'กำลังบันทึก...');
     try {
+      var central = state.viewer.jtRole === 'ADMIN' || state.viewer.jtRole === 'AUDIT';
+      if (central && codes.length && (!isEmg || also) && !skipLineCheck && !(await confirmLineReach())) return;
       var owners = []; // every created record gets the same evidence files
       function ruleOpId(code) {
         if (!state.rec.ruleOpIds[code]) state.rec.ruleOpIds[code] = Api.makeUuid();
@@ -2407,6 +2455,63 @@
     }
   }
 
+  /** Opened from the LINE card (?ack=<deduction id>): the employee reads the record and confirms with their own code. */
+  async function openAckModal(id) {
+    var body = openModal('ยืนยันรับทราบคะแนน', '', '<div class="wl-hint">กำลังโหลดรายการ...</div>');
+    try {
+      var res = await Promise.all([
+        Api.callApi('ded.get', { id: id, detail: true }),
+        Api.callApi('file.list', { owner_kind: 'DEDUCTION', owner_id: id }),
+      ]);
+      var d = res[0].deduction;
+      var v = res[0].detail;
+      var files = res[1].items || [];
+      var ack = F.ackStatus(d);
+      var canAck = !d.ack_at && d.status === 'APPROVED' && ack && state.viewer.jtRole === 'USER';
+      $('modal-sub').textContent = v.name + ' · ' + v.unit;
+      body.innerHTML =
+        '<div class="wl-ack-score"><div><div class="wl-hint">หักครั้งนี้</div><strong class="tabular">' + v.points + '</strong></div>' +
+        '<div><div class="wl-hint">คงเหลือปี ' + v.year + '</div><b class="tabular">' + v.remaining + ' จาก 100</b></div></div>' +
+        '<div><div style="font-weight:700;">' + F.escapeHtml(v.rule) + '</div>' +
+        '<div style="overflow-wrap:anywhere;">' + F.escapeHtml(d.reason || '-') + '</div>' +
+        '<div class="wl-hint tabular">วันที่เกิดเหตุ ' + F.formatThaiDate(d.incident_date) + '</div></div>' +
+        (files.length
+          ? '<div style="display:flex; gap:8px; flex-wrap:wrap;">' + files.map(function (f, i) {
+              return '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" data-open-file-id="' + f.id + '">หลักฐาน ' + (i + 1) + '</button>';
+            }).join('') + '</div>'
+          : '') +
+        (canAck
+          ? '<form id="ack-form" style="display:flex; flex-direction:column; gap:12px;">' +
+            '<div class="wl-field"><label class="wl-label" for="ack-code">รหัสพนักงานของคุณ</label>' +
+            '<input id="ack-code" class="wl-input tabular" type="text" inputmode="numeric" autocomplete="off" required placeholder="กรอกรหัสพนักงานเพื่อยืนยันตัวตน" /></div>' +
+            '<button type="submit" class="wl-btn wl-btn-primary" id="btn-ack">รับทราบรายการนี้</button>' +
+            '<div class="wl-hint">การรับทราบไม่ใช่การยอมรับผิด หากข้อมูลไม่ถูกต้อง กดปุ่มแชท "แจ้งแอดมิน" มุมล่างขวา</div></form>'
+          : '<div class="wl-notice">' +
+            (d.ack_at
+              ? 'รับทราบแล้วเมื่อ ' + F.formatThaiDateTime(d.ack_at)
+              : d.status === 'APPROVED' && ack
+                ? 'รายการนี้รอพนักงานเจ้าของรายการรับทราบ'
+                : 'รายการนี้ไม่ต้องรับทราบ หรือถูกยกเลิกแล้ว') +
+            '</div>');
+      if (!canAck) return;
+      body.querySelector('#ack-form').addEventListener('submit', async function (ev) {
+        ev.preventDefault();
+        var btn = $('btn-ack');
+        setBtnBusy(btn, true, 'กำลังบันทึก...');
+        try {
+          await Api.callApi('ded.ack', { id: id, salary_code: $('ack-code').value.trim() });
+          showToast('บันทึกการรับทราบเรียบร้อย');
+          openAckModal(id);
+        } catch (err) {
+          showToast(err.message || 'บันทึกการรับทราบไม่สำเร็จ');
+          setBtnBusy(btn, false);
+        }
+      });
+    } catch (err) {
+      body.innerHTML = '<div class="wl-notice wl-notice-danger">' + F.escapeHtml(err.message) + '</div>';
+    }
+  }
+
   async function openSignedFileUrl(fileId, btn) {
     setBtnBusy(btn, true, 'กำลังสร้างลิงก์...');
     try {
@@ -2507,6 +2612,7 @@
                 '<div style="font-size:var(--text-ui);">' +
                 F.escapeHtml(d.reason || '-') +
                 '</div>' +
+                ackBadge(F.ackStatus(d)) +
                 (d.return_reason
                   ? '<div class="wl-hint" style="color:var(--color-danger-ink);">หมายเหตุ: ' +
                     F.escapeHtml(d.return_reason) +
@@ -5543,6 +5649,23 @@
 
       var startScreen = qs.get('screen') || 'branch';
       await switchScreen(startScreen);
+
+      // ?ack= / ?msg= from a LINE card, once: a reload must not open it again
+      var ackId = Number(qs.get('ack'));
+      var msgId = Number(qs.get('msg'));
+      if (ackId > 0 || msgId > 0) {
+        var clean = new URL(window.location.href);
+        clean.searchParams.delete('ack');
+        clean.searchParams.delete('msg');
+        window.history.replaceState(null, '', clean.pathname + clean.search + clean.hash);
+      }
+      if (ackId > 0) {
+        openAckModal(ackId);
+      } else if (msgId > 0 && showAdmin) {
+        state.adminTab = 'messages';
+        await switchScreen('admin');
+        openAdminMsgModal(msgId);
+      }
     } catch (err) {
       $('gate-message').className = 'wl-notice wl-notice-danger';
       $('gate-message').textContent = (err && err.message) || 'ไม่สามารถตรวจสอบสิทธิ์ได้ กรุณาเข้าผ่าน Job Tracker ใหม่';
