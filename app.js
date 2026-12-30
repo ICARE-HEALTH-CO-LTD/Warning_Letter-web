@@ -112,8 +112,7 @@
       salaryCode: '',
       ruleCodes: [], // one incident can break several rules -> one deduction per rule
       files: [],
-      opId: Api.makeUuid(),
-      ruleOpIds: {}, // rule code -> op_id, stable across retries of the same draft
+      opIds: {}, // request content -> op_id: a retry reuses it, changed data gets a new one
     },
     weekly: {
       from: '',
@@ -903,7 +902,7 @@
     var results = await Promise.all([
       Api.callApi('dash.admin', { score_year: state.scoreYear }),
       Api.callApi('letter.queue', {}),
-      Api.callApi('letter.list', { score_year: state.scoreYear }),
+      Api.callApi('letter.list', {}),
       Api.callApi('msg.unread', {}).catch(function () {
         return null;
       }),
@@ -911,7 +910,10 @@
     state.adminDash = results[0];
     state.letterQueue = results[1];
     state.issuedLetters = (results[2].items || []).filter(function (l) {
-      return l.status === 'ISSUED' || l.status === 'SIGNED_UPLOADED';
+      // letters still waiting for the signed copy stay listed after their score year ends
+      return (
+        l.status === 'SIGNED_UPLOADED' || l.status === 'ISSUED'
+      ) && (Number(l.score_year) === state.scoreYear || isWaitingSigned(l));
     });
     if (results[3] && typeof results[3].count === 'number') {
       state.msgUnread = results[3].count;
@@ -1991,12 +1993,73 @@
     return false;
   }
 
+  /** The same person, date and rule is already on record: save again only if the user says it is a separate incident. */
+  function openDuplicateModal(message, onConfirm) {
+    var body = openModal(
+      'อาจเป็นรายการซ้ำ',
+      '',
+      '<div class="wl-notice wl-notice-warning">' + F.escapeHtml(message) + '</div>' +
+        '<div class="wl-hint">ถ้าเป็นเหตุการณ์เดียวกัน ไม่ต้องบันทึกอีก เพราะคะแนนจะถูกหักสองครั้ง</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">' +
+        '<button type="button" class="wl-btn wl-btn-secondary" id="btn-dup-back">กลับไปแก้ไข</button>' +
+        '<button type="button" class="wl-btn wl-btn-primary" id="btn-dup-go">คนละเหตุการณ์ บันทึกต่อ</button></div>',
+    );
+    body.querySelector('#btn-dup-back').addEventListener('click', closeModal);
+    body.querySelector('#btn-dup-go').addEventListener('click', function () {
+      closeModal();
+      onConfirm();
+    });
+  }
+
+  /** Uploads each { kind, id, file, opId }; returns the ones that failed. */
+  async function uploadEvidence(jobs) {
+    var failed = [];
+    for (var i = 0; i < jobs.length; i++) {
+      try {
+        await Api.uploadFile(jobs[i].kind, jobs[i].id, jobs[i].file, { opId: jobs[i].opId });
+      } catch (_err) {
+        failed.push(jobs[i]);
+      }
+    }
+    return failed;
+  }
+
+  /** The record is saved, only its files are missing: retry the files, never the record. */
+  function openUploadRetryModal(jobs) {
+    var names = jobs.map(function (j) { return j.file.name; }).filter(function (n, i, all) { return all.indexOf(n) === i; });
+    var body = openModal(
+      'บันทึกคะแนนแล้ว แต่แนบไฟล์ไม่สำเร็จ',
+      '',
+      '<div class="wl-notice wl-notice-warning">รายการถูกบันทึกเรียบร้อยแล้ว ไม่ต้องบันทึกใหม่ ไฟล์ที่ยังไม่ได้แนบ: ' +
+        F.escapeHtml(names.join(', ')) + '</div>' +
+        '<div style="display:flex; justify-content:flex-end; gap:8px; flex-wrap:wrap;">' +
+        '<button type="button" class="wl-btn wl-btn-secondary" id="btn-up-skip">ปิดโดยไม่แนบ</button>' +
+        '<button type="button" class="wl-btn wl-btn-primary" id="btn-up-retry">ลองแนบอีกครั้ง</button></div>',
+    );
+    body.querySelector('#btn-up-skip').addEventListener('click', closeModal);
+    var retry = body.querySelector('#btn-up-retry');
+    retry.addEventListener('click', async function () {
+      setBtnBusy(retry, true, 'กำลังแนบไฟล์...');
+      jobs = await uploadEvidence(jobs);
+      setBtnBusy(retry, false);
+      if (jobs.length) {
+        showToast('ยังแนบไฟล์ไม่สำเร็จ กรุณาลองอีกครั้ง');
+        return;
+      }
+      closeModal();
+      showToast('แนบไฟล์เรียบร้อย');
+    });
+  }
+
   function handleRecordSubmit(ev) {
     ev.preventDefault();
     submitRecord(false);
   }
 
-  async function submitRecord(skipLineCheck) {
+  // allowDup: rule codes the user confirmed as separate incidents
+  async function submitRecord(skipLineCheck, allowDup) {
+    allowDup = allowDup || [];
+    var savingCode = '';
     var empField = $('field-rec-emp');
     var dateField = $('field-rec-date');
     var reasonField = $('field-rec-reason');
@@ -2036,9 +2099,13 @@
       var central = state.viewer.jtRole === 'ADMIN' || state.viewer.jtRole === 'AUDIT';
       if (central && codes.length && (!isEmg || also) && !skipLineCheck && !(await confirmLineReach())) return;
       var owners = []; // every created record gets the same evidence files
-      function ruleOpId(code) {
-        if (!state.rec.ruleOpIds[code]) state.rec.ruleOpIds[code] = Api.makeUuid();
-        return state.rec.ruleOpIds[code];
+      function create(action, payload, code) {
+        savingCode = code;
+        var key = action + JSON.stringify(payload);
+        if (!state.rec.opIds[key]) state.rec.opIds[key] = Api.makeUuid();
+        payload.op_id = state.rec.opIds[key];
+        if (allowDup.indexOf(code) !== -1) payload.allow_duplicate = true;
+        return Api.callApi(action, payload);
       }
       var dedCodes = isEmg ? (also ? codes.slice(1) : []) : codes;
 
@@ -2048,7 +2115,6 @@
           start_date: incDate,
           days: days,
           cause: reason,
-          op_id: state.rec.opId,
         };
         if (also && codes[0]) {
           payload.alsoDeduct = {
@@ -2057,39 +2123,46 @@
             reason: reason,
           };
         }
-        var evtRes = await Api.callApi('evt.create', payload);
+        var evtRes = await create('evt.create', payload, also ? codes[0] : '');
         owners.push({ kind: 'EVENT', id: evtRes.event.id });
       }
       for (var c = 0; c < dedCodes.length; c++) {
-        var dedRes = await Api.callApi('ded.create', {
+        var dedRes = await create('ded.create', {
           salary_code: state.rec.salaryCode,
           incident_date: incDate,
           rule_code: dedCodes[c],
           days: Math.max(1, Math.round(days)),
           reason: reason,
-          op_id: ruleOpId(dedCodes[c]),
-        });
+        }, dedCodes[c]);
         owners.push({ kind: 'DEDUCTION', id: dedRes.deduction.id });
       }
 
       // Upload attached evidence files to private Storage
-      for (var o = 0; o < owners.length; o++) {
-        for (var i = 0; i < state.rec.files.length; i++) {
-          await Api.uploadFile(owners[o].kind, owners[o].id, state.rec.files[i]);
-        }
-      }
+      var jobs = [];
+      owners.forEach(function (o) {
+        state.rec.files.forEach(function (f) {
+          jobs.push({ kind: o.kind, id: o.id, file: f, opId: Api.makeUuid() });
+        });
+      });
+      var failed = await uploadEvidence(jobs);
 
-      // Reset form draft + generate new op_ids for next submission
-      state.rec.opId = Api.makeUuid();
-      state.rec.ruleOpIds = {};
+      // The records are saved: always clear the draft, even when a file failed
+      state.rec.opIds = {};
       state.rec.ruleCodes = [];
       state.rec.files = [];
       $('inp-rec-reason').value = '';
       $('chk-rec-also').checked = false;
       renderRecordFileList();
-      showToast(owners.length > 1 ? 'บันทึกเรียบร้อย ' + owners.length + ' รายการ' : 'บันทึกรายการเรียบร้อย');
+      if (failed.length) openUploadRetryModal(failed);
+      else showToast(owners.length > 1 ? 'บันทึกเรียบร้อย ' + owners.length + ' รายการ' : 'บันทึกรายการเรียบร้อย');
       await switchScreen('branch');
     } catch (err) {
+      if (err && err.code === 'DUPLICATE_RECORD') {
+        openDuplicateModal(err.message, function () {
+          submitRecord(true, allowDup.concat(savingCode));
+        });
+        return;
+      }
       showToast(err.message || 'บันทึกรายการไม่สำเร็จ');
     } finally {
       setBtnBusy(submitBtn, false);
@@ -2884,6 +2957,11 @@
   }
 
   var CARRIED_MEMO = 'ยกมาจากระบบเดิม';
+
+  function isWaitingSigned(l) {
+    return l.kind === 'LETTER' && l.status === 'ISSUED' && l.memo_no !== CARRIED_MEMO && !(l.extra && l.extra.no_signature);
+  }
+
   var ISSUED_FILTERS = [
     { key: 'all', label: 'ทั้งหมด' },
     { key: 'new', label: 'ออกในระบบนี้' },
@@ -3020,6 +3098,7 @@
                   '</div>' +
                   '<div class="wl-hint tabular">' +
                   F.escapeHtml(it.subject) +
+                  (Number(it.score_year) !== state.scoreYear ? ' · ปีคะแนน ' + (Number(it.score_year) + 543) : '') +
                   (it.issued_at ? ' · ' + F.formatThaiDate(String(it.issued_at).slice(0, 10)) : '') +
                   '</div>' +
                   // One line per letter: main action + "เพิ่มเติม" menu for the rest
@@ -5625,6 +5704,7 @@
 
       // Default form dates
       $('inp-rec-date').value = state.todayIso;
+      $('inp-rec-date').max = state.todayIso;
       var defWk = F.defaultWeek(state.todayIso);
       state.weekly.from = defWk.from;
       state.weekly.to = defWk.to;
