@@ -1287,7 +1287,7 @@
             st.id +
             '">' +
             SVG.upload +
-            '<span>อัปโหลดภาพเซ็น</span></button>' +
+            '<span>อัปโหลดฉบับเซ็น (รูป/PDF)</span></button>' +
             '</div>'
           );
         })
