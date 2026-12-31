@@ -942,8 +942,9 @@
     }, 60000);
   }
 
+  // Returns false when the text could not be loaded, so nothing old gets copied or confirmed.
   async function refreshWeeklyMessage() {
-    if (!state.activeUnit) return;
+    if (!state.activeUnit) return false;
     var from = $('inp-wk-from').value || state.weekly.from;
     var to = $('inp-wk-to').value || state.weekly.to;
     var freeText = $('inp-wk-free').value || '';
@@ -963,12 +964,20 @@
         res.text.indexOf('ไม่มีหักคะแนน ค่ะ') !== -1;
       $('wk-preview').textContent = res.text;
       $('inp-wk-fallback').value = res.text;
+      return true;
     } catch (err) {
+      state.weekly.text = '';
+      state.weekly.empty = false;
+      $('inp-wk-fallback').value = '';
       $('wk-preview').textContent = 'ดึงข้อความไม่สำเร็จ: ' + err.message;
+      return false;
     }
   }
 
+  var recordLoadSeq = 0;
+
   async function loadRecordContext() {
+    var seq = ++recordLoadSeq;
     var targetUnit = state.rec.unitCode || state.activeUnit;
     var incDate = $('inp-rec-date').value || state.todayIso;
     var yr = F.isValidIsoDate(incDate) ? F.scoreYear(incDate) : state.scoreYear;
@@ -976,12 +985,14 @@
     var results = await Promise.all([
       Api.callApi('emp.list', { branch: targetUnit }),
       loadRulesForYear(yr),
-      targetUnit === state.activeUnit && state.branchDash
+      targetUnit === state.activeUnit && state.branchDash && Number(state.branchDash.score_year) === yr
         ? Promise.resolve(state.branchDash)
         : Api.callApi('dash.branch', { code: targetUnit, score_year: yr }).catch(function () {
             return null;
           }),
     ]);
+
+    if (seq !== recordLoadSeq) return; // the date or unit changed again: a newer load fills the form
 
     var empList = (results[0].items || []).filter(function (e) {
       return e.active !== false;
@@ -2175,7 +2186,10 @@
   async function handleCopyWeekly(btn) {
     setBtnBusy(btn, true, 'กำลังคัดลอกและยืนยัน...');
     try {
-      await refreshWeeklyMessage();
+      if (!(await refreshWeeklyMessage())) {
+        showToast('ดึงข้อความไม่สำเร็จ ยังไม่ได้ยืนยันส่งประจำสัปดาห์ กรุณาลองใหม่');
+        return;
+      }
       var text = state.weekly.text || '';
       var copied = false;
       if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
