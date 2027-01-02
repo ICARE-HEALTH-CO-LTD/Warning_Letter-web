@@ -2823,7 +2823,7 @@
         '<input id="otp-req-reason" class="wl-input" type="text" placeholder="ระบุเหตุผลส่งให้ผู้ดูแลพิจารณาอนุมัติ OTP" /></div>' +
         '<div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">' +
         '<button type="button" class="wl-btn wl-btn-secondary wl-btn-sm" id="btn-request-otp">ขอ OTP ทาง LINE</button>' +
-        '<span class="wl-hint" id="otp-req-status">หมดอายุใน 5 นาที · ขอซ้ำได้ทุก 60 วินาที</span>' +
+        '<span class="wl-hint" id="otp-req-status">หมดอายุใน 30 นาที · ขอซ้ำได้ทุก 60 วินาที</span>' +
         '</div>' +
         '<div class="wl-field"><label class="wl-label" for="otp-code-inp">รหัส OTP 6 หลัก</label>' +
         '<input id="otp-code-inp" class="wl-input tabular" type="text" inputmode="numeric" maxlength="6" placeholder="กรอกรหัส 6 หลักที่ได้รับจากผู้ดูแล" /></div>'
@@ -2863,7 +2863,7 @@
             target_id: Number(record.id),
             reason: reqReason,
           });
-          body.querySelector('#otp-req-status').textContent = 'ส่ง OTP ไปยังผู้ดูแลทาง LINE แล้ว (อายุ 5 นาที)';
+          body.querySelector('#otp-req-status').textContent = 'ส่ง OTP ไปยังผู้ดูแลทาง LINE แล้ว (อายุ 30 นาที)';
           showToast('ส่ง OTP ให้ผู้ดูแลทาง LINE เรียบร้อย');
         } catch (err) {
           showToast(err.message || 'ส่ง OTP ไม่สำเร็จ');
